@@ -4,6 +4,15 @@ server:
   config:
     clusterMetadata:
       currentClusterName: cluster-a
+      # Each cluster names *itself* as master, exactly as
+      # upstream's own XDC sample configs
+      # (config/development-cluster-{a,b,c}.yaml) do. The server
+      # loads cluster information from its own database and
+      # ignores remote entries found in static config, so before
+      # `task xdc-connect` runs, cluster-b only knows cluster-b —
+      # and a masterClusterName absent from that information
+      # makes the server panic at startup.
+      masterClusterName: cluster-a
       clusterInformation:
         cluster-a:
           enabled: true

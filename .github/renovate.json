@@ -11,9 +11,6 @@
   "helm-values": {
     "fileMatch": ["(^|/)helm/.+\\.ya?ml$"]
   },
-  "kustomize": {
-    "fileMatch": ["(^|/)k8s/.+/kustomization\\.ya?ml$"]
-  },
   "customManagers": [
     {
       "description": "Helm chart versions are pinned in the Taskfile, which no built-in manager understands",

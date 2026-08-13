@@ -9,6 +9,9 @@ server:
   config:
     clusterMetadata:
       currentClusterName: cluster-b
+      # Each cluster names itself as master. See
+      # values-cluster-a.yaml for why this cannot be shared.
+      masterClusterName: cluster-b
       clusterInformation:
         cluster-b:
           enabled: true

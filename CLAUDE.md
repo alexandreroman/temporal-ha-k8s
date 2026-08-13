@@ -15,7 +15,7 @@ See [README.md](README.md) for full documentation.
 - **CloudNativePG** — one PostgreSQL instance per cluster;
   in XDC nothing is shared at the storage layer
 - **Traefik + Gateway API** — Web UI and client gRPC
-- **Helm + Kustomize** — imperative deployment, no GitOps
+- **Helm + kubectl** — imperative deployment, no GitOps
 - **Task** — task runner (`Taskfile.yml`)
 
 ## Build & run
@@ -36,8 +36,9 @@ task down                    # tear everything down
   carry only a cluster's own identity
 - `k8s/database.yaml` — namespace and CNPG cluster, applied
   identically to both sides
-- `k8s/routing/` — shared base plus thin overlays that
-  patch nothing but the public hostname
+- `k8s/routing/` — Gateway, routes and the replication
+  NodePort, applied identically to both sides; no route
+  matches on a hostname
 - `taskfiles/cluster.yml` — the single deployment
   procedure, included twice with different vars
 

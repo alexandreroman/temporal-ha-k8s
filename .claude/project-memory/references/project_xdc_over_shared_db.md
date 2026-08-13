@@ -1,3 +1,11 @@
+---
+name: XDC replication, not shared-database failover
+description: >-
+  The HA mechanism this project demonstrates, and the
+  alternative that is rejected
+type: project
+---
+
 # XDC replication, not shared-database failover
 
 The active/passive story this project demonstrates is

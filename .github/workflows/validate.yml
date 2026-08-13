@@ -6,14 +6,21 @@ on:
   pull_request:
     branches: [main]
 
+# Nothing here writes to the repository or to a registry.
+permissions:
+  contents: read
+
 # Pinned tool versions kept in one place for easy bumping (Renovate-friendly).
+# Chart versions deliberately do not appear here: they live in
+# taskfiles/cluster.yml, and the helm-template job goes through Task to reach
+# them, so there is only ever one place to bump.
 env:
-  KUSTOMIZE_VERSION: v5.8.1
   KUBECONFORM_VERSION: v0.7.0
   KUBERNETES_VERSION: "1.36.1"
   # The custom resources this repo declares: the CNPG Cluster and the
   # Gateway API objects. The schema mirror kubeconform defaults to has no
-  # entry for them, so they are validated by kustomize build alone.
+  # entry for them, so they are skipped here; `task up` is what exercises
+  # them, against the CRDs actually installed in the cluster.
   KUBECONFORM_SKIP: Cluster,Gateway,HTTPRoute,GRPCRoute
 
 jobs:
@@ -22,70 +29,41 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: azure/setup-helm@v4
-      # Rendering both clusters catches a values file that stops merging
-      # cleanly, which is the failure mode the shared/per-cluster split
-      # is most exposed to.
-      - name: Render the Temporal chart for both clusters
-        run: |
-          set -euo pipefail
-          for cluster in cluster-a cluster-b; do
-            echo "::group::helm template ${cluster}"
-            helm template temporal temporal \
-              --repo https://go.temporal.io/helm-charts \
-              --version 1.6.0 \
-              --namespace temporal \
-              -f helm/temporal/values.yaml \
-              -f "helm/temporal/values-${cluster}.yaml" >/dev/null
-            echo "::endgroup::"
-          done
-      - name: Render the supporting charts
-        run: |
-          set -euo pipefail
-          helm template cloudnative-pg cloudnative-pg \
-            --repo https://cloudnative-pg.github.io/charts \
-            --version 0.29.0 \
-            --namespace cloudnative-pg \
-            -f helm/cloudnative-pg/values.yaml >/dev/null
-          helm template traefik traefik \
-            --repo https://traefik.github.io/charts \
-            --version 41.2.0 \
-            --namespace traefik \
-            -f helm/traefik/values.yaml >/dev/null
+      - uses: arduino/setup-task@v2
+        with:
+          version: 3.x
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      # `<cluster>:render` templates exactly the charts that cluster installs,
+      # at the versions the install tasks pin, so CI cannot drift from the
+      # deployment. Rendering both clusters catches a values file that stops
+      # merging cleanly, which is the failure mode the shared/per-cluster
+      # split is most exposed to; the supporting charts are rendered twice as
+      # a result, which is cheap.
+      - name: Render every chart both clusters deploy
+        run: task a:render b:render
 
-  # Covers kustomize build too: it runs under `pipefail`, so a build
-  # failure fails the step. No separate build job is needed.
   kubeconform:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - name: Install kustomize and kubeconform
+      - name: Install kubeconform
         run: |
           set -euo pipefail
-          curl -sLo kustomize.tar.gz \
-            "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize/${KUSTOMIZE_VERSION}/kustomize_${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
-          curl -sLo kubeconform.tar.gz \
+          curl -sSLo kubeconform.tar.gz \
             "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
-          tar -xzf kustomize.tar.gz
           tar -xzf kubeconform.tar.gz
-          sudo mv kustomize kubeconform /usr/local/bin/
+          sudo mv kubeconform /usr/local/bin/
+      # Every manifest in k8s/ is applied as-is by `task up`, so the whole
+      # directory is handed over rather than a list that could fall behind it.
       - name: Validate every manifest
         run: |
           set -euo pipefail
-          validate() {
-            kubeconform \
-              -strict \
-              -kubernetes-version "${KUBERNETES_VERSION}" \
-              -summary \
-              -skip "${KUBECONFORM_SKIP}"
-          }
-          for overlay in cluster-a cluster-b; do
-            echo "::group::routing/${overlay}"
-            kustomize build "k8s/routing/${overlay}" | validate
-            echo "::endgroup::"
-          done
-          echo "::group::database"
-          validate < k8s/database.yaml
-          echo "::endgroup::"
+          kubeconform \
+            -strict \
+            -kubernetes-version "${KUBERNETES_VERSION}" \
+            -summary \
+            -skip "${KUBECONFORM_SKIP}" \
+            k8s/
 
   yamllint:
     runs-on: ubuntu-latest
@@ -95,6 +73,7 @@ jobs:
         with:
           python-version: "3.x"
       - name: Install yamllint
-        run: pip install yamllint
+        run: pip install -q yamllint
+      # Same command as `task lint`; Task is not installed just to forward it.
       - name: Run yamllint
         run: yamllint .

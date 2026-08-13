@@ -7,6 +7,9 @@
 # Helm deep-merges maps, so the two files compose cleanly.
 
 server:
+  # Applies to frontend, history, matching and worker alike:
+  # the chart falls back to this value for any service that
+  # does not set its own replicaCount, and none of them do.
   replicaCount: 1
   config:
     persistence:
@@ -51,9 +54,10 @@ server:
             databaseName: temporal_visibility
 
     # Turn both clusters into participants of a single XDC
-    # group. The keys below are group-wide and must hold the
-    # same value everywhere; currentClusterName and
-    # clusterInformation are per-cluster.
+    # group. enableGlobalNamespace and failoverVersionIncrement
+    # are the only group-wide keys here and must hold the same
+    # value everywhere; currentClusterName, masterClusterName
+    # and clusterInformation are per-cluster.
     clusterMetadata:
       enableGlobalNamespace: true
       # Each failover raises a namespace's failover version
@@ -64,9 +68,6 @@ server:
       # version arithmetic diverges and divergent histories
       # can no longer be resolved deterministically.
       failoverVersionIncrement: 10
-      # The master cluster is the authority for namespace
-      # metadata propagation. Same value on both sides.
-      masterClusterName: cluster-a
 
     # A standby cluster forwards write APIs to whichever
     # cluster is currently active, so a worker or CLI left
@@ -84,44 +85,45 @@ server:
     namespaces:
       create: false
 
+  # The frontend validates the --cluster arguments of a
+  # namespace create against an in-memory copy of the cluster
+  # metadata, refreshed on this interval. At the 1-minute
+  # default, a peer just registered by `task xdc-connect` is
+  # still rejected as an "invalid cluster name" for up to a
+  # minute, which is long enough to break a single `task up`
+  # run. 5s keeps that window negligible; the extra polling is
+  # irrelevant at this scale.
+  dynamicConfig:
+    system.clusterMetadataRefreshInterval:
+      - value: 5s
+
   # Test/dev clusters only. Requests are pinned low so a
   # full Temporal stack, Traefik and PostgreSQL all fit on
   # the single kind node of two clusters running side by side.
-  frontend:
-    replicaCount: 1
-    resources:
-      requests:
-        cpu: 50m
-        memory: 128Mi
-      limits:
-        memory: 256Mi
+  #
+  # This is the default for every service: the chart resolves
+  # a service's resources as `default server.resources
+  # <service>.resources`, and no service sets its own unless
+  # it appears below.
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+
   history:
-    replicaCount: 1
+    # History also applies inbound replication tasks on the
+    # standby side, so it needs more headroom than the other
+    # services. A per-service block replaces server.resources
+    # outright rather than merging into it, so the requests
+    # have to be restated here.
     resources:
       requests:
         cpu: 50m
         memory: 128Mi
       limits:
-        # History also applies inbound replication tasks on
-        # the standby side, so it needs more headroom than
-        # the other services.
         memory: 512Mi
-  matching:
-    replicaCount: 1
-    resources:
-      requests:
-        cpu: 50m
-        memory: 128Mi
-      limits:
-        memory: 256Mi
-  worker:
-    replicaCount: 1
-    resources:
-      requests:
-        cpu: 50m
-        memory: 128Mi
-      limits:
-        memory: 256Mi
 
 # The chart bundles no metrics stack of its own here; this
 # project keeps the focus on the failover path.
@@ -140,14 +142,10 @@ web:
     - name: TEMPORAL_CSRF_COOKIE_INSECURE
       value: "true"
 
-# admintools ships tdbg and the temporal CLI, which are the
-# quickest way to inspect replication state from inside a
-# cluster.
+# Disabled rather than left out, to record that it is a
+# choice: admintools would add a pod per cluster whose tools
+# are already reachable from the host. Every task in this repo
+# drives the Temporal CLI against the published gRPC endpoint,
+# and that CLI is a documented prerequisite.
 admintools:
-  enabled: true
-  resources:
-    requests:
-      cpu: 25m
-      memory: 64Mi
-    limits:
-      memory: 128Mi
+  enabled: false

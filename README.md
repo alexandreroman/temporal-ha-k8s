@@ -19,7 +19,7 @@ committing to a topology.
 - **Real namespace failover** — promote either side with a
   single command and observe the effect from both.
 - **Shared configuration by construction** — one set of
-  Helm values and Kustomize bases drives both clusters;
+  Helm values and one set of manifests drive both clusters;
   only a cluster's own identity differs.
 - **No application code required** — replication is
   demonstrated with the Temporal CLI alone, with no worker
@@ -82,10 +82,10 @@ Print the endpoints at any time:
 task info
 ```
 
-| Cluster     | Web UI                                  | gRPC frontend                      |
-| ----------- | --------------------------------------- | ---------------------------------- |
-| `cluster-a` | <http://temporal-a.127-0-0-1.nip.io:8080> | `temporal-a.127-0-0-1.nip.io:7233` |
-| `cluster-b` | <http://temporal-b.127-0-0-1.nip.io:8081> | `temporal-b.127-0-0-1.nip.io:7234` |
+| Cluster     | Web UI                  | gRPC frontend    |
+| ----------- | ----------------------- | ---------------- |
+| `cluster-a` | <http://localhost:8080> | `127.0.0.1:7233` |
+| `cluster-b` | <http://localhost:8081> | `127.0.0.1:7234` |
 
 `cluster-a` owns the standard port 7233, so a client with no
 explicit address talks to it by default.
@@ -149,7 +149,8 @@ task                # list every available task
 task clusters       # show the peers each side knows about
 task a:create       # build just cluster-a
 task a:delete       # delete just cluster-a
-task lint           # yamllint plus both routing overlays
+task lint           # yamllint over every YAML file
+task a:render       # render cluster-a's charts without installing
 ```
 
 ## Configuration
@@ -159,13 +160,19 @@ Values that must be identical on both clusters live in
 lives in its per-cluster file. Some of these are correctness
 constraints rather than preferences:
 
-| Setting                    | Scope       | Constraint                                             |
-| -------------------------- | ----------- | ------------------------------------------------------ |
-| `numHistoryShards`         | shared      | Must match; a peer with a different count is rejected  |
-| `failoverVersionIncrement` | shared      | Must match, and exceed every `initialFailoverVersion`  |
-| `masterClusterName`        | shared      | Must name the same cluster on both sides               |
-| `currentClusterName`       | per-cluster | The cluster's own name                                 |
-| `initialFailoverVersion`   | per-cluster | Must be **unique** per cluster (1 and 2)               |
+| Setting                    | Scope       | Constraint                                            |
+| -------------------------- | ----------- | ----------------------------------------------------- |
+| `numHistoryShards`         | shared      | Must match; a peer with a different count is rejected |
+| `failoverVersionIncrement` | shared      | Must match, and exceed every `initialFailoverVersion` |
+| `currentClusterName`       | per-cluster | The cluster's own name                                |
+| `masterClusterName`        | per-cluster | Must name the cluster itself, not its peer            |
+| `initialFailoverVersion`   | per-cluster | Must be **unique** per cluster (1 and 2)              |
+
+`masterClusterName` is per-cluster because Temporal validates
+it against the cluster information loaded from that cluster's
+own database — which, until `task xdc-connect` has run, lists
+that cluster and nothing else. A server whose
+`masterClusterName` is missing from it refuses to start.
 
 Cross-cluster addressing is pinned in `Taskfile.yml`. Kind
 cannot assign node IPs, so each cluster's single node joins a
@@ -198,22 +205,21 @@ graph LR
 
 Client traffic reaches each cluster through Traefik and the
 Gateway API. Replication deliberately stays off that path and
-uses a NodePort on the frontend service instead: the peer
-dials a bare address with no hostname to match on, and a
-long-lived stream that never traverses the ingress cannot be
+uses a NodePort on the frontend service instead: a long-lived
+replication stream that never traverses the ingress cannot be
 interrupted by an ingress restart.
 
 Deployment is imperative — `helm upgrade --install` and
-`kubectl apply -k`, driven by Task. There is no GitOps
-controller in the cluster.
+`kubectl apply`, driven by Task. There is no GitOps controller
+in the cluster.
 
-| Module                 | Description                                                        |
-| ---------------------- | ------------------------------------------------------------------ |
-| `bootstrap/kind/`      | Kind topology, one file per cluster; they differ only in host ports |
-| `helm/`                | Chart values: shared, plus per-cluster Temporal identity            |
-| `k8s/database.yaml`    | Namespace and PostgreSQL cluster, applied identically to both       |
-| `k8s/routing/`         | Shared Gateway and routes, plus per-cluster hostname overlays       |
-| `taskfiles/cluster.yml`| The single deployment procedure, included once per cluster          |
+| Module                  | Description                                                               |
+| ----------------------- | ------------------------------------------------------------------------- |
+| `bootstrap/kind/`       | Kind topology, one file per cluster; they differ only in host ports       |
+| `helm/`                 | Chart values: shared, plus per-cluster Temporal identity                  |
+| `k8s/database.yaml`     | Namespace and PostgreSQL cluster, applied identically to both             |
+| `k8s/routing/`          | Gateway, routes and the replication NodePort, applied identically to both |
+| `taskfiles/cluster.yml` | The single deployment procedure, included once per cluster                |
 
 No CRD is vendored in this repository. CloudNativePG and
 Traefik each ship their own with their chart, so a chart

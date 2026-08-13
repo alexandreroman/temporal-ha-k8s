@@ -11,7 +11,7 @@ type: feedback
 When upgrading dependencies, keep the CloudNativePG
 PostgreSQL operand pinned at **major 16**
 (`ghcr.io/cloudnative-pg/postgresql:16` in
-`k8s/database/cnpg-cluster.yaml`). Do **not** raise it
+`k8s/database.yaml`). Do **not** raise it
 to 17/18 by editing the image tag, even though CNPG
 ships those majors.
 

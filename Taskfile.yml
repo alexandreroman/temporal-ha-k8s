@@ -12,7 +12,7 @@ vars:
   XDC_NETWORK: temporal-xdc
   XDC_SUBNET: 10.99.0.0/24
   # NodePort of the frontend service dedicated to replication
-  # (k8s/routing/base/service-frontend-xdc.yaml). Identical on
+  # (k8s/routing/service-frontend.yaml). Identical on
   # both clusters: they are distinct nodes.
   XDC_NODE_PORT: "30733"
   # Address each cluster's single node takes on that network.
@@ -20,6 +20,12 @@ vars:
   # to register the peer, so the two cannot drift apart.
   CLUSTER_A_XDC_IP: 10.99.0.101
   CLUSTER_B_XDC_IP: 10.99.0.111
+  # kind cluster names, which are also the prefix of each
+  # node's container name. Defined here, and passed down, so
+  # that `xdc-ready` can name a node container without
+  # repeating what the includes below already say.
+  CLUSTER_A_KIND_NAME: temporal-a
+  CLUSTER_B_KIND_NAME: temporal-b
 
   # Host-side gRPC endpoints, published by the kind port
   # mappings. cluster-a owns the standard 7233 so an
@@ -59,7 +65,7 @@ includes:
     taskfile: ./taskfiles/cluster.yml
     vars:
       CLUSTER: cluster-a
-      KIND_CLUSTER: temporal-a
+      KIND_CLUSTER: "{{.CLUSTER_A_KIND_NAME}}"
       KIND_CONFIG: cluster-a.yaml
       XDC_IP: "{{.CLUSTER_A_XDC_IP}}"
       PROVIDER: "{{.PROVIDER}}"
@@ -69,7 +75,7 @@ includes:
     taskfile: ./taskfiles/cluster.yml
     vars:
       CLUSTER: cluster-b
-      KIND_CLUSTER: temporal-b
+      KIND_CLUSTER: "{{.CLUSTER_B_KIND_NAME}}"
       KIND_CONFIG: cluster-b.yaml
       XDC_IP: "{{.CLUSTER_B_XDC_IP}}"
       PROVIDER: "{{.PROVIDER}}"
@@ -88,6 +94,7 @@ tasks:
     cmds:
       - task: a:create
       - task: b:create
+      - task: xdc-ready
       - task: xdc-connect
       - task: namespace-create
       - task: info
@@ -98,6 +105,39 @@ tasks:
       - task: a:delete
       - task: b:delete
       - task: net-delete
+
+  xdc-ready:
+    desc: Wait until each node can reach its peer's replication endpoint
+    silent: true
+    cmds:
+      # `xdc-connect` dials the peer's replication NodePort and
+      # fails outright when nothing answers. The Service having
+      # just been created is not enough: kube-proxy programs a
+      # fresh NodePort asynchronously, so a `task up` that runs
+      # the two steps back to back loses the race.
+      #
+      # The probe runs inside a node container rather than on
+      # the host, because the shared XDC network is not routable
+      # from the host — and because node-to-peer-node over that
+      # network is exactly the path `upsert` will take.
+      - |
+        wait_for_peer() {
+          node=$1
+          peer_ip=$2
+          peer_name=$3
+          for attempt in $(seq 1 30); do
+            if {{.PROVIDER}} exec "$node" bash -c "</dev/tcp/$peer_ip/{{.XDC_NODE_PORT}}" 2>/dev/null; then
+              echo "[xdc-ready] $node reaches $peer_name on $peer_ip:{{.XDC_NODE_PORT}}"
+              return 0
+            fi
+            echo "[xdc-ready] waiting for $peer_name on $peer_ip:{{.XDC_NODE_PORT}} ($attempt/30)"
+            sleep 2
+          done
+          echo "[xdc-ready] $peer_name never answered on $peer_ip:{{.XDC_NODE_PORT}}" >&2
+          return 1
+        }
+        wait_for_peer {{.CLUSTER_A_KIND_NAME}}-control-plane {{.CLUSTER_B_XDC_IP}} cluster-b || exit 1
+        wait_for_peer {{.CLUSTER_B_KIND_NAME}}-control-plane {{.CLUSTER_A_XDC_IP}} cluster-a || exit 1
 
   xdc-connect:
     desc: Register each cluster as the other's replication peer
@@ -113,19 +153,31 @@ tasks:
       # The call fails if the peer's numHistoryShards or
       # failoverVersionIncrement differ, which is why those
       # live in the shared values file.
+      #
+      # --enable-replication is redundant today, since the
+      # server still gates replication on the connection flag
+      # alone. It is passed anyway because
+      # history.enableSeparateReplicationEnableFlag will make
+      # IsReplicationEnabled the gate, and upstream's own XDC
+      # setup already sets both flags.
       - >-
         temporal operator cluster upsert
         --address {{.CLUSTER_A_ADDRESS}}
         --frontend-address {{.CLUSTER_B_XDC_IP}}:{{.XDC_NODE_PORT}}
         --enable-connection
+        --enable-replication
       - >-
         temporal operator cluster upsert
         --address {{.CLUSTER_B_ADDRESS}}
         --frontend-address {{.CLUSTER_A_XDC_IP}}:{{.XDC_NODE_PORT}}
         --enable-connection
+        --enable-replication
 
   namespace-create:
     desc: Create the replicated (global) namespace, active on cluster-a
+    # silent because the retry loop below would otherwise be
+    # echoed in full and bury the output it prints itself.
+    silent: true
     cmds:
       # --global is what makes the namespace replicated. A
       # namespace created without it is local to one cluster
@@ -134,15 +186,69 @@ tasks:
       #
       # Creating it once on cluster-a is enough: the master
       # cluster propagates namespace metadata to the peer.
-      - >-
-        temporal operator namespace create
-        --address {{.CLUSTER_A_ADDRESS}}
-        --namespace {{.NAMESPACE}}
-        --global
-        --cluster cluster-a
-        --cluster cluster-b
-        --active-cluster cluster-a
-        --retention {{.RETENTION}}
+      #
+      # Retried because cluster-b is rejected as an invalid
+      # cluster name until cluster-a's frontend has refreshed
+      # its in-memory cluster metadata — a few seconds after
+      # `task xdc-connect`, see server.dynamicConfig in
+      # helm/temporal/values.yaml. `temporal operator cluster
+      # list` reads the database directly, so it cannot be used
+      # to probe that cache.
+      - |
+        for attempt in $(seq 1 30); do
+          if output=$(temporal operator namespace create \
+            --address {{.CLUSTER_A_ADDRESS}} \
+            --namespace {{.NAMESPACE}} \
+            --global \
+            --cluster cluster-a \
+            --cluster cluster-b \
+            --active-cluster cluster-a \
+            --retention {{.RETENTION}} 2>&1); then
+            echo "$output"
+            exit 0
+          fi
+          # A namespace left over from an earlier run is the
+          # desired end state, so treat it as success and keep
+          # this task as re-runnable as the rest of `task up`.
+          case "$output" in
+            *"already exists"*)
+              echo "[namespace-create] namespace {{.NAMESPACE}} already exists, nothing to do"
+              exit 0
+              ;;
+          esac
+          echo "[namespace-create] cluster metadata not converged yet, retrying in 2s ($attempt/30)"
+          sleep 2
+        done
+        echo "$output" >&2
+        exit 1
+      # Registering the namespace on cluster-a returns as soon
+      # as cluster-a has it; the peer receives the metadata
+      # asynchronously. `task up` runs `task info` and the
+      # README then tells the reader to run `task status`, which
+      # describes the namespace on *both* sides — so returning
+      # here too early surfaces as "Namespace not found" on
+      # cluster-b and reads like a failed deployment.
+      #
+      # A separate command, not an extension of the block
+      # above: each entry runs in its own shell, so the
+      # `exit 0` taken when the namespace already exists ends
+      # only the creation attempt and this wait still runs on a
+      # re-run of `task up`.
+      - |
+        for attempt in $(seq 1 30); do
+          if temporal operator namespace describe \
+            --address {{.CLUSTER_B_ADDRESS}} \
+            --namespace {{.NAMESPACE}} >/dev/null 2>&1; then
+            echo "[namespace-create] cluster-b sees namespace {{.NAMESPACE}}"
+            exit 0
+          fi
+          echo "[namespace-create] waiting for cluster-b to see namespace {{.NAMESPACE}} ($attempt/30)"
+          sleep 2
+        done
+        # Not an error: the registration on cluster-a succeeded,
+        # so failing the deploy here would discard a working
+        # cluster over a replication lag.
+        echo "[namespace-create] cluster-b has not seen namespace {{.NAMESPACE}} after 60s, continuing anyway"
 
   failover:
     desc: Promote a cluster to active, e.g. task failover TO=cluster-b
@@ -151,6 +257,8 @@ tasks:
       # Address the cluster being promoted, not a fixed one:
       # in a real failover the other side may be unreachable.
       ADDRESS: '{{if eq .TO "cluster-a"}}{{.CLUSTER_A_ADDRESS}}{{else}}{{.CLUSTER_B_ADDRESS}}{{end}}'
+      # The other side: the one that has to catch up.
+      PEER_ADDRESS: '{{if eq .TO "cluster-a"}}{{.CLUSTER_B_ADDRESS}}{{else}}{{.CLUSTER_A_ADDRESS}}{{end}}'
     preconditions:
       - sh: test "{{.TO}}" = "cluster-a" || test "{{.TO}}" = "cluster-b"
         msg: 'TO must be cluster-a or cluster-b (got "{{.TO}}")'
@@ -165,6 +273,29 @@ tasks:
         --address {{.ADDRESS}}
         --namespace {{.NAMESPACE}}
         --active-cluster {{.TO}}
+      # Namespace metadata replicates asynchronously, so for a
+      # few seconds the peer still reports the old active
+      # cluster. Waiting here is what makes `task status` below
+      # show the two sides agreeing — the convergence being
+      # demonstrated — instead of a snapshot that reads like a
+      # split brain.
+      - cmd: |
+          for attempt in $(seq 1 30); do
+            if temporal operator namespace describe \
+              --address {{.PEER_ADDRESS}} \
+              --namespace {{.NAMESPACE}} 2>/dev/null \
+              | grep -qE "ActiveClusterName[[:space:]]+{{.TO}}"; then
+              echo "[failover] {{.PEER_ADDRESS}} reports {{.TO}} as active"
+              exit 0
+            fi
+            echo "[failover] waiting for {{.PEER_ADDRESS}} to report {{.TO}} as active ($attempt/30)"
+            sleep 2
+          done
+          # Not an error: the promotion itself succeeded, and the
+          # status below is the best report on where each side
+          # got to.
+          echo "[failover] {{.PEER_ADDRESS}} has not converged after 60s, showing status anyway"
+        silent: true
       - task: status
 
   status:
@@ -229,10 +360,10 @@ tasks:
     cmds:
       - |
         cat <<EOF
-        cluster-a  UI   http://temporal-a.127-0-0-1.nip.io:8080
-                   gRPC temporal-a.127-0-0-1.nip.io:7233
-        cluster-b  UI   http://temporal-b.127-0-0-1.nip.io:8081
-                   gRPC temporal-b.127-0-0-1.nip.io:7234
+        cluster-a  UI   http://localhost:8080
+                   gRPC {{.CLUSTER_A_ADDRESS}}
+        cluster-b  UI   http://localhost:8081
+                   gRPC {{.CLUSTER_B_ADDRESS}}
         namespace  {{.NAMESPACE}} (global)
         EOF
 
@@ -247,8 +378,6 @@ tasks:
       - "{{.PROVIDER}} network rm {{.XDC_NETWORK}}"
 
   lint:
-    desc: Lint YAML and build both routing overlays
+    desc: Lint every YAML file in the repository
     cmds:
       - yamllint .
-      - for: ["cluster-a", "cluster-b"]
-        cmd: kustomize build k8s/routing/{{.ITEM}} > /dev/null

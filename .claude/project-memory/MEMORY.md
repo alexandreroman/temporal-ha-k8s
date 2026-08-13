@@ -22,6 +22,7 @@
 - [Use latest stable versions](references/feedback_latest_stable_versions.md) — verify current stable release before adopting any component
 - [CloudNativePG PostgreSQL major version](references/feedback_cnpg_postgres_major.md) — keep PostgreSQL at major 16; never bump the major via the image tag
 - [CRD installation policy](references/feedback_crd_installation.md) — nothing vendored; charts ship their own, Gateway API from a pinned release asset
+- [Cluster existence is probed through the container runtime](references/feedback_kind_podman_provider.md) — `kind get clusters` is unusable on Podman 6
 
 ## Project context
 
@@ -29,4 +30,6 @@
 - [Database in-cluster per cluster](references/project_database_in_cluster.md) — CNPG in each cluster, chosen over an external Compose PostgreSQL
 - [Single node per cluster with a pinned XDC address](references/project_shared_xdc_network.md) — one kind node each, pinned on a shared network
 - [Shared vs per-cluster configuration split](references/project_config_split.md) — what must be identical across an XDC group
+- [Temporal XDC bootstrap constraints](references/project_xdc_bootstrap.md) — the startup and convergence rules that shape the peering procedure
+- [Global namespace deletion is per-cluster](references/project_global_namespace_deletion.md) — deletion does not replicate; both sides must be cleaned
 - [No GitOps, no application code](references/project_scope.md) — deployment is imperative via Task; the repo ships no workflow code

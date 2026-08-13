@@ -13,10 +13,9 @@
 # this is a cluster-to-cluster address, registered with
 # `temporal operator cluster upsert` by `task xdc-connect`.
 #
-# Replication deliberately stays off the Traefik path — the
-# peer dials a bare address with no Host header to match on,
-# and an ingress restart cannot interrupt a long-lived stream
-# that never traverses it.
+# Replication deliberately stays off the Traefik path: an
+# ingress restart cannot interrupt a long-lived replication
+# stream that never traverses it.
 #
 # Both clusters use the same NodePort; they are distinct nodes,
 # so there is no conflict.

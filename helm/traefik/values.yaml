@@ -15,11 +15,6 @@ service:
 ports:
   web:
     nodePort: 30080
-  websecure:
-    # Kept because the chart defines it, but deliberately
-    # not mapped to a host port: this environment is plain
-    # HTTP end to end.
-    nodePort: 30443
   # Dedicated gRPC entrypoint for the Temporal frontend.
   # Traefik listens on 9233 internally and is exposed as
   # NodePort 30723, which kind maps to the host.
@@ -39,8 +34,8 @@ providers:
 # The chart-managed Gateway does not expose
 # allowedRoutes.kinds in its values, and this project needs
 # a listener restricted to GRPCRoute. So the Gateway is
-# declared by hand in k8s/base/gateway.yaml while the chart
-# still provides the GatewayClass the Gateway binds to.
+# declared by hand in k8s/routing/gateway.yaml while the
+# chart still provides the GatewayClass the Gateway binds to.
 gateway:
   enabled: false
 gatewayClass:

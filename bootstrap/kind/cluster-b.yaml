@@ -7,8 +7,6 @@
 # both clusters run side by side. Keep them in sync.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
-networking:
-  apiServerAddress: "127.0.0.1"
 # A single node. With no worker declared, kind removes the
 # control-plane NoSchedule taint, so the whole stack runs
 # here — and the whole stack requests well under a core.
@@ -17,8 +15,7 @@ networking:
 nodes:
   - role: control-plane
     extraPortMappings:
-      # Temporal Web UI, reachable at
-      # http://temporal-b.127-0-0-1.nip.io:8081
+      # Temporal Web UI, reachable at http://localhost:8081
       - containerPort: 30080
         hostPort: 8081
         protocol: TCP

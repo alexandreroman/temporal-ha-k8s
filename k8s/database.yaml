@@ -1,10 +1,9 @@
 # PostgreSQL backing one Temporal cluster.
 #
-# Applied identically to both clusters, with no overlay and no
-# kustomization: each cluster owns a private instance and there
-# is nothing cluster-specific to patch. In XDC, persistence is
-# never shared — replication happens at the Temporal level, on
-# top of two independent databases.
+# Applied identically to both clusters: each one owns a private
+# instance, so there is nothing cluster-specific in here. In
+# XDC, persistence is never shared — replication happens at the
+# Temporal level, on top of two independent databases.
 apiVersion: v1
 kind: Namespace
 metadata:

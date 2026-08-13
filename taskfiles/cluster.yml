@@ -15,7 +15,7 @@ vars:
   # Traefik chart does not install these CRDs. So they are
   # applied straight from the pinned release asset.
   # renovate: datasource=github-releases depName=kubernetes-sigs/gateway-api
-  GATEWAY_API_VERSION: "v1.6.0"
+  GATEWAY_API_VERSION: "v1.6.1"
   GATEWAY_API_URL: >-
     https://github.com/kubernetes-sigs/gateway-api/releases/download/{{.GATEWAY_API_VERSION}}/standard-install.yaml
 
@@ -86,8 +86,13 @@ tasks:
 
   kind-create:
     desc: Create the kind cluster
+    # Existence is probed through the container runtime rather
+    # than with `kind get clusters`: that command asks Podman
+    # for a Go-templated label and Podman 6 answers "cannot
+    # index slice/array with type string", which would leave
+    # this task with no working idempotency check.
     status:
-      - kind get clusters | grep -q "^{{.KIND_CLUSTER}}$"
+      - "{{.PROVIDER}} container inspect {{.KIND_CLUSTER}}-control-plane >/dev/null 2>&1"
     cmds:
       - >-
         kind create cluster
@@ -216,10 +221,49 @@ tasks:
       # Applied last so every route binds to a service that
       # already exists, instead of relying on Traefik to
       # re-resolve a dangling backend later.
+      #
+      # The very same manifests go to both clusters: neither
+      # route matches on a hostname, so there is nothing here
+      # for a cluster to override.
       - >-
         kubectl apply
         --context kind-{{.KIND_CLUSTER}}
-        -k {{.ROOT_DIR}}/k8s/routing/{{.CLUSTER}}
+        -f {{.ROOT_DIR}}/k8s/routing/
+
+  render:
+    desc: Render every chart this cluster deploys, without installing anything
+    cmds:
+      # A dry run of the three installs above, reusing their
+      # pinned versions and their values files so CI cannot
+      # validate a different set of charts than a deploy
+      # installs — the versions are single-sourced in this file
+      # and Renovate tracks them there.
+      #
+      # No --kube-context and no --wait: this has to pass on a
+      # machine with no cluster at all.
+      - >-
+        helm template cloudnative-pg cloudnative-pg
+        --repo {{.CNPG_CHART_REPO}}
+        --version {{.CNPG_CHART_VERSION}}
+        --namespace cloudnative-pg
+        --values {{.ROOT_DIR}}/helm/cloudnative-pg/values.yaml
+        >/dev/null
+      - >-
+        helm template traefik traefik
+        --repo {{.TRAEFIK_CHART_REPO}}
+        --version {{.TRAEFIK_CHART_VERSION}}
+        --namespace traefik
+        --skip-crds
+        --values {{.ROOT_DIR}}/helm/traefik/values.yaml
+        >/dev/null
+      - >-
+        helm template temporal temporal
+        --repo {{.TEMPORAL_CHART_REPO}}
+        --version {{.TEMPORAL_CHART_VERSION}}
+        --namespace temporal
+        --values {{.ROOT_DIR}}/helm/temporal/values.yaml
+        --values {{.ROOT_DIR}}/helm/temporal/values-{{.CLUSTER}}.yaml
+        >/dev/null
 
   delete:
     desc: Delete the kind cluster
