@@ -1,0 +1,153 @@
+# Temporal server configuration shared by both clusters.
+#
+# Everything that must be identical across an XDC group
+# lives here. Only a cluster's own identity differs, and
+# that sits in values-cluster-a.yaml / values-cluster-b.yaml,
+# layered on top by `helm upgrade -f values.yaml -f values-<cluster>.yaml`.
+# Helm deep-merges maps, so the two files compose cleanly.
+
+server:
+  replicaCount: 1
+  config:
+    persistence:
+      defaultStore: default
+      visibilityStore: visibility
+      # numHistoryShards MUST match on every cluster of the
+      # group: `temporal operator cluster upsert` rejects a
+      # peer whose shard count differs, because history
+      # replication streams are sharded on this value. It
+      # also cannot be changed after the first install.
+      numHistoryShards: 4
+      datastores:
+        default:
+          # The visibility store inherits every setting below
+          # through a YAML merge key and overrides only the
+          # database name, so the two stores cannot drift apart
+          # on how they reach PostgreSQL.
+          sql: &sql
+            pluginName: postgres12
+            # Let the Temporal schema jobs create the
+            # database and run migrations against the
+            # in-cluster CloudNativePG instance.
+            createDatabase: true
+            manageSchema: true
+            databaseName: temporal
+            # CNPG exposes a read-write service named
+            # <cluster>-rw; the Cluster resource is declared
+            # in k8s/database.yaml.
+            connectAddr: temporal-postgresql-rw:5432
+            connectProtocol: tcp
+            user: temporal
+            # Password read from the secret the CNPG
+            # operator generates for the application user.
+            existingSecret: temporal-postgresql-app
+            secretKey: password
+            maxConns: 10
+            maxIdleConns: 10
+            maxConnLifetime: 1h
+        visibility:
+          sql:
+            <<: *sql
+            databaseName: temporal_visibility
+
+    # Turn both clusters into participants of a single XDC
+    # group. The keys below are group-wide and must hold the
+    # same value everywhere; currentClusterName and
+    # clusterInformation are per-cluster.
+    clusterMetadata:
+      enableGlobalNamespace: true
+      # Each failover raises a namespace's failover version
+      # by this increment, offset by the failing-over
+      # cluster's initialFailoverVersion. The increment must
+      # be larger than every initialFailoverVersion in the
+      # group and identical on all clusters, otherwise the
+      # version arithmetic diverges and divergent histories
+      # can no longer be resolved deterministically.
+      failoverVersionIncrement: 10
+      # The master cluster is the authority for namespace
+      # metadata propagation. Same value on both sides.
+      masterClusterName: cluster-a
+
+    # A standby cluster forwards write APIs to whichever
+    # cluster is currently active, so a worker or CLI left
+    # pointing at the passive side keeps working instead of
+    # failing. This is what makes a failover transparent to
+    # clients that do not switch address.
+    dcRedirectionPolicy:
+      policy: selected-apis-forwarding
+
+    # No namespace is auto-created: namespaces created by
+    # the chart are *local* to one cluster and therefore not
+    # replicated. The demo namespace has to be global, so it
+    # is created once against cluster-a by
+    # `task namespace-create`.
+    namespaces:
+      create: false
+
+  # Test/dev clusters only. Requests are pinned low so a
+  # full Temporal stack, Traefik and PostgreSQL all fit on
+  # the single kind node of two clusters running side by side.
+  frontend:
+    replicaCount: 1
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 256Mi
+  history:
+    replicaCount: 1
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        # History also applies inbound replication tasks on
+        # the standby side, so it needs more headroom than
+        # the other services.
+        memory: 512Mi
+  matching:
+    replicaCount: 1
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 256Mi
+  worker:
+    replicaCount: 1
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 256Mi
+
+# The chart bundles no metrics stack of its own here; this
+# project keeps the focus on the failover path.
+web:
+  enabled: true
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
+  additionalEnv:
+    # Allow the CSRF cookie over plain HTTP: the UI is
+    # served without TLS in this test environment.
+    - name: TEMPORAL_CSRF_COOKIE_INSECURE
+      value: "true"
+
+# admintools ships tdbg and the temporal CLI, which are the
+# quickest way to inspect replication state from inside a
+# cluster.
+admintools:
+  enabled: true
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      memory: 128Mi

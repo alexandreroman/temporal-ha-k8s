@@ -1,0 +1,229 @@
+version: "3"
+
+# Deployment logic for one Temporal cluster.
+#
+# This file is included twice from the root Taskfile, once per
+# cluster, with CLUSTER, KIND_CLUSTER, KIND_CONFIG and XDC_IP
+# supplied by the includer. Nothing cluster-specific belongs
+# here: if a value has to differ between the two sides, it is
+# passed in.
+
+vars:
+  # The Gateway API is the one component with no Helm chart:
+  # upstream publishes only standard-install.yaml and
+  # experimental-install.yaml as release assets, and the
+  # Traefik chart does not install these CRDs. So they are
+  # applied straight from the pinned release asset.
+  # renovate: datasource=github-releases depName=kubernetes-sigs/gateway-api
+  GATEWAY_API_VERSION: "v1.6.0"
+  GATEWAY_API_URL: >-
+    https://github.com/kubernetes-sigs/gateway-api/releases/download/{{.GATEWAY_API_VERSION}}/standard-install.yaml
+
+  # Chart versions are pinned here rather than in the values
+  # files, so a single grep shows everything this project
+  # deploys. Renovate picks them up via the custom manager in
+  # .github/renovate.json.
+  CNPG_CHART_REPO: https://cloudnative-pg.github.io/charts
+  # renovate: datasource=helm registryUrl=https://cloudnative-pg.github.io/charts depName=cloudnative-pg
+  CNPG_CHART_VERSION: "0.29.0"
+  TRAEFIK_CHART_REPO: https://traefik.github.io/charts
+  # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik
+  TRAEFIK_CHART_VERSION: "41.2.0"
+  TEMPORAL_CHART_REPO: https://go.temporal.io/helm-charts
+  # renovate: datasource=helm registryUrl=https://go.temporal.io/helm-charts depName=temporal
+  TEMPORAL_CHART_VERSION: "1.6.0"
+
+tasks:
+  default:
+    desc: Create the cluster and deploy the whole stack
+    aliases: [create]
+    cmds:
+      - task: preflight
+      - task: net-ensure
+      - task: kind-create
+      - task: net-attach
+      - task: nodes-ready
+      - task: crds
+      - task: cnpg
+      - task: database
+      - task: database-ready
+      - task: traefik
+      - task: temporal
+      - task: routing
+
+  preflight:
+    desc: Verify required tools are installed
+    silent: true
+    preconditions:
+      - sh: test "{{.PROVIDER}}" != "none"
+        msg: >-
+          No container runtime found.
+          Install Docker or Podman first.
+      - sh: command -v kind >/dev/null
+        msg: "kind is not installed."
+      - sh: command -v kubectl >/dev/null
+        msg: "kubectl is not installed."
+      - sh: command -v helm >/dev/null
+        msg: "helm is not installed."
+    cmds:
+      - echo "[{{.CLUSTER}}] using container runtime {{.PROVIDER}}"
+
+  net-ensure:
+    desc: Create the container network shared by both clusters
+    # Idempotent, and owned by this taskfile rather than the
+    # root one so that deploying a single cluster on its own
+    # still works. Teardown is in the root Taskfile, since the
+    # network must outlive either cluster.
+    status:
+      - "{{.PROVIDER}} network inspect {{.XDC_NETWORK}} >/dev/null 2>&1"
+    cmds:
+      # The explicit subnet is what makes a chosen node address
+      # possible; see the root Taskfile for why that matters.
+      - >-
+        {{.PROVIDER}} network create
+        --subnet {{.XDC_SUBNET}}
+        {{.XDC_NETWORK}}
+
+  kind-create:
+    desc: Create the kind cluster
+    status:
+      - kind get clusters | grep -q "^{{.KIND_CLUSTER}}$"
+    cmds:
+      - >-
+        kind create cluster
+        --name {{.KIND_CLUSTER}}
+        --config {{.ROOT_DIR}}/bootstrap/kind/{{.KIND_CONFIG}}
+
+  net-attach:
+    desc: Give the node its static IP on the shared network
+    # Attaching after cluster creation is deliberate: the node
+    # has already registered with its address on kind's own
+    # network, so the extra interface does not change the node
+    # IP Kubernetes knows about. kube-proxy matches NodePorts
+    # on any local address, so it picks the interface up
+    # without a restart.
+    status:
+      - >-
+        {{.PROVIDER}} network inspect {{.XDC_NETWORK}}
+        | grep -q '"{{.KIND_CLUSTER}}-control-plane"'
+    cmds:
+      - >-
+        {{.PROVIDER}} network connect
+        --ip {{.XDC_IP}}
+        {{.XDC_NETWORK}}
+        {{.KIND_CLUSTER}}-control-plane
+
+  nodes-ready:
+    desc: Wait for every node to be ready
+    cmds:
+      - >-
+        kubectl wait --for=condition=Ready
+        nodes --all
+        --timeout=180s
+        --context kind-{{.KIND_CLUSTER}}
+
+  crds:
+    desc: Install the Gateway API CRDs
+    cmds:
+      # --server-side because these CRDs are far too large
+      # for the annotation a client-side apply would store;
+      # --force-conflicts so re-running adopts fields a
+      # previous apply owned.
+      #
+      # Nothing else is installed here: CloudNativePG and
+      # Traefik both ship their own CRDs with their chart.
+      - >-
+        kubectl apply --server-side --force-conflicts
+        --context kind-{{.KIND_CLUSTER}}
+        -f {{.GATEWAY_API_URL}}
+
+  database:
+    desc: Declare the namespace and the PostgreSQL cluster
+    cmds:
+      # Applied after the operator, so the Cluster goes
+      # through CNPG's defaulting and validating webhooks
+      # instead of being reconciled later without them.
+      - >-
+        kubectl apply
+        --context kind-{{.KIND_CLUSTER}}
+        -f {{.ROOT_DIR}}/k8s/database.yaml
+
+  cnpg:
+    desc: Install the CloudNativePG operator
+    cmds:
+      - >-
+        helm upgrade --install cloudnative-pg cloudnative-pg
+        --repo {{.CNPG_CHART_REPO}}
+        --version {{.CNPG_CHART_VERSION}}
+        --kube-context kind-{{.KIND_CLUSTER}}
+        --namespace cloudnative-pg --create-namespace
+        --values {{.ROOT_DIR}}/helm/cloudnative-pg/values.yaml
+        --wait --timeout 5m
+
+  database-ready:
+    desc: Wait for PostgreSQL to accept connections
+    cmds:
+      # Temporal's schema job fails outright against a database
+      # that is not up yet, so this gate is not optional.
+      - >-
+        kubectl wait cluster.postgresql.cnpg.io/temporal-postgresql
+        --for=condition=Ready
+        --namespace temporal
+        --timeout=10m
+        --context kind-{{.KIND_CLUSTER}}
+
+  traefik:
+    desc: Install Traefik as the Gateway API implementation
+    cmds:
+      # --skip-crds because the chart bundles the traefik.io
+      # CRDs (IngressRoute, Middleware and friends), which this
+      # project never uses: it routes exclusively through the
+      # Gateway API.
+      - >-
+        helm upgrade --install traefik traefik
+        --repo {{.TRAEFIK_CHART_REPO}}
+        --version {{.TRAEFIK_CHART_VERSION}}
+        --kube-context kind-{{.KIND_CLUSTER}}
+        --namespace traefik --create-namespace
+        --skip-crds
+        --values {{.ROOT_DIR}}/helm/traefik/values.yaml
+        --wait --timeout 5m
+
+  temporal:
+    desc: Install the Temporal server
+    cmds:
+      # The two values files are the shared/per-cluster split:
+      # everything an XDC group must agree on comes from
+      # values.yaml, and only this cluster's identity comes
+      # from values-<cluster>.yaml.
+      #
+      # A first install pulls several Temporal images and runs
+      # the schema job in series, which routinely overruns the
+      # default 5m.
+      - >-
+        helm upgrade --install temporal temporal
+        --repo {{.TEMPORAL_CHART_REPO}}
+        --version {{.TEMPORAL_CHART_VERSION}}
+        --kube-context kind-{{.KIND_CLUSTER}}
+        --namespace temporal
+        --values {{.ROOT_DIR}}/helm/temporal/values.yaml
+        --values {{.ROOT_DIR}}/helm/temporal/values-{{.CLUSTER}}.yaml
+        --wait --timeout 15m
+
+  routing:
+    desc: Expose the Web UI and the frontend
+    cmds:
+      # Applied last so every route binds to a service that
+      # already exists, instead of relying on Traefik to
+      # re-resolve a dangling backend later.
+      - >-
+        kubectl apply
+        --context kind-{{.KIND_CLUSTER}}
+        -k {{.ROOT_DIR}}/k8s/routing/{{.CLUSTER}}
+
+  delete:
+    desc: Delete the kind cluster
+    cmds:
+      # Detaching from the shared network is unnecessary:
+      # removing the node containers releases their addresses.
+      - kind delete cluster --name {{.KIND_CLUSTER}}

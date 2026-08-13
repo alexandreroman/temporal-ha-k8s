@@ -1,0 +1,20 @@
+# Editor
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Task
+.task/
+
+# Kubernetes
+kubeconfig
+*.kubeconfig
+
+# Claude Code harness runtime state, regenerated per session
+.claude/scheduled_tasks.lock

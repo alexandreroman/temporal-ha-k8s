@@ -1,0 +1,40 @@
+# The Temporal frontend's gRPC entry point, serving two
+# consumers that the chart's own service cannot.
+#
+# `appProtocol: kubernetes.io/h2c` is what Traefik requires to
+# treat a backend as gRPC; the chart service declares "tcp",
+# which Traefik rejects behind a GRPCRoute.
+#
+# The NodePort is how the peer cluster reaches this frontend
+# for XDC replication, over the shared container network on the
+# node's pinned address. appProtocol is only a hint to
+# consumers and does not change the wire, so one service covers
+# both paths. It is intentionally not mapped to a host port:
+# this is a cluster-to-cluster address, registered with
+# `temporal operator cluster upsert` by `task xdc-connect`.
+#
+# Replication deliberately stays off the Traefik path — the
+# peer dials a bare address with no Host header to match on,
+# and an ingress restart cannot interrupt a long-lived stream
+# that never traverses it.
+#
+# Both clusters use the same NodePort; they are distinct nodes,
+# so there is no conflict.
+apiVersion: v1
+kind: Service
+metadata:
+  name: temporal-frontend-grpc
+  namespace: temporal
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/component: frontend
+    app.kubernetes.io/instance: temporal
+    app.kubernetes.io/name: temporal
+  ports:
+    - name: grpc
+      port: 7233
+      targetPort: rpc
+      nodePort: 30733
+      protocol: TCP
+      appProtocol: kubernetes.io/h2c

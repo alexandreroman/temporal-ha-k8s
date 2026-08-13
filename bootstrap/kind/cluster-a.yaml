@@ -1,0 +1,30 @@
+# Kind topology for cluster-a, the initially active
+# Temporal cluster.
+#
+# Kind has no include mechanism, so this file and
+# cluster-b.yaml are deliberate near-duplicates: the only
+# difference is the host ports, which must not collide since
+# both clusters run side by side. Keep them in sync.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  apiServerAddress: "127.0.0.1"
+# A single node. With no worker declared, kind removes the
+# control-plane NoSchedule taint, so the whole stack runs
+# here — and the whole stack requests well under a core.
+# One node per cluster also means exactly one container to
+# join the shared replication network.
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      # Temporal Web UI, reachable at
+      # http://temporal-a.127-0-0-1.nip.io:8080
+      - containerPort: 30080
+        hostPort: 8080
+        protocol: TCP
+      # Temporal gRPC frontend for workers and the CLI.
+      # cluster-a owns the standard 7233 so the default
+      # client configuration talks to it out of the box.
+      - containerPort: 30723
+        hostPort: 7233
+        protocol: TCP

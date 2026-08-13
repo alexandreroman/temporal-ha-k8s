@@ -1,0 +1,24 @@
+# Exposes the Temporal frontend to workers and the CLI
+# through Traefik's dedicated gRPC entrypoint. This is the
+# client-facing path only; XDC replication uses the NodePort
+# in service-frontend-xdc.yaml instead.
+# The hostname is a placeholder replaced by each cluster
+# overlay.
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata:
+  name: temporal-frontend
+  namespace: temporal
+spec:
+  parentRefs:
+    - name: traefik-gateway
+      namespace: traefik
+      sectionName: grpc
+  hostnames:
+    - "temporal.127-0-0-1.nip.io"
+  rules:
+    - backendRefs:
+        # The h2c alias, not the chart service: Traefik only
+        # treats a backend as gRPC when appProtocol says so.
+        - name: temporal-frontend-grpc
+          port: 7233

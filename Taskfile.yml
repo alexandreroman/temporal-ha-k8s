@@ -1,0 +1,254 @@
+version: "3"
+
+vars:
+  # Container network shared by both kind clusters, used only
+  # for cluster-to-cluster XDC replication.
+  #
+  # It exists because kind cannot pin node IPs, while each
+  # Temporal cluster has to be told a *stable* address for its
+  # peer. Nodes are attached to this network after creation
+  # with an explicitly chosen address, which keeps the peer
+  # endpoints declarative instead of discovered at deploy time.
+  XDC_NETWORK: temporal-xdc
+  XDC_SUBNET: 10.99.0.0/24
+  # NodePort of the frontend service dedicated to replication
+  # (k8s/routing/base/service-frontend-xdc.yaml). Identical on
+  # both clusters: they are distinct nodes.
+  XDC_NODE_PORT: "30733"
+  # Address each cluster's single node takes on that network.
+  # Passed down as XDC_IP and used both to attach the node and
+  # to register the peer, so the two cannot drift apart.
+  CLUSTER_A_XDC_IP: 10.99.0.101
+  CLUSTER_B_XDC_IP: 10.99.0.111
+
+  # Host-side gRPC endpoints, published by the kind port
+  # mappings. cluster-a owns the standard 7233 so an
+  # unconfigured client talks to it by default.
+  CLUSTER_A_ADDRESS: 127.0.0.1:7233
+  CLUSTER_B_ADDRESS: 127.0.0.1:7234
+
+  # The replicated namespace used to demonstrate failover.
+  NAMESPACE: demo
+  RETENTION: 24h
+
+  # Auto-detect container runtime: prefer Docker, fall back to
+  # Podman. Podman ships a `docker` CLI shim, so `docker info`
+  # succeeds even on a Podman-only host; detect that case
+  # (docker is really Podman) and use the podman provider,
+  # since kind's docker-provider inspect breaks on Podman.
+  PROVIDER:
+    sh: >-
+      if docker info >/dev/null 2>&1 && ! docker version 2>/dev/null | grep -qi podman; then
+        echo docker;
+      elif podman info >/dev/null 2>&1; then
+        echo podman;
+      else
+        echo none;
+      fi
+
+env:
+  # Kind uses Docker by default; the env var is only needed
+  # when Podman is the provider.
+  KIND_EXPERIMENTAL_PROVIDER: "{{.PROVIDER}}"
+
+includes:
+  # Both clusters run the same taskfile; everything that
+  # differs between them is passed in here, which keeps the
+  # deployment logic single-sourced.
+  a:
+    taskfile: ./taskfiles/cluster.yml
+    vars:
+      CLUSTER: cluster-a
+      KIND_CLUSTER: temporal-a
+      KIND_CONFIG: cluster-a.yaml
+      XDC_IP: "{{.CLUSTER_A_XDC_IP}}"
+      PROVIDER: "{{.PROVIDER}}"
+      XDC_NETWORK: "{{.XDC_NETWORK}}"
+      XDC_SUBNET: "{{.XDC_SUBNET}}"
+  b:
+    taskfile: ./taskfiles/cluster.yml
+    vars:
+      CLUSTER: cluster-b
+      KIND_CLUSTER: temporal-b
+      KIND_CONFIG: cluster-b.yaml
+      XDC_IP: "{{.CLUSTER_B_XDC_IP}}"
+      PROVIDER: "{{.PROVIDER}}"
+      XDC_NETWORK: "{{.XDC_NETWORK}}"
+      XDC_SUBNET: "{{.XDC_SUBNET}}"
+
+tasks:
+  default:
+    desc: List available tasks
+    silent: true
+    cmds:
+      - task --list
+
+  up:
+    desc: Create both clusters, connect them, create the replicated namespace
+    cmds:
+      - task: a:create
+      - task: b:create
+      - task: xdc-connect
+      - task: namespace-create
+      - task: info
+
+  down:
+    desc: Delete both clusters and the shared network
+    cmds:
+      - task: a:delete
+      - task: b:delete
+      - task: net-delete
+
+  xdc-connect:
+    desc: Register each cluster as the other's replication peer
+    cmds:
+      # Peering at runtime, rather than in the server config,
+      # is the supported path since Temporal 1.14 — hence the
+      # Helm values declaring only a cluster's own frontend.
+      #
+      # --address is the cluster being configured, reached from
+      # the host; --frontend-address is the peer as seen from
+      # *inside* it, so a NodePort on the shared network.
+      #
+      # The call fails if the peer's numHistoryShards or
+      # failoverVersionIncrement differ, which is why those
+      # live in the shared values file.
+      - >-
+        temporal operator cluster upsert
+        --address {{.CLUSTER_A_ADDRESS}}
+        --frontend-address {{.CLUSTER_B_XDC_IP}}:{{.XDC_NODE_PORT}}
+        --enable-connection
+      - >-
+        temporal operator cluster upsert
+        --address {{.CLUSTER_B_ADDRESS}}
+        --frontend-address {{.CLUSTER_A_XDC_IP}}:{{.XDC_NODE_PORT}}
+        --enable-connection
+
+  namespace-create:
+    desc: Create the replicated (global) namespace, active on cluster-a
+    cmds:
+      # --global is what makes the namespace replicated. A
+      # namespace created without it is local to one cluster
+      # and cannot fail over, which is why the Helm chart's own
+      # namespace creation is disabled.
+      #
+      # Creating it once on cluster-a is enough: the master
+      # cluster propagates namespace metadata to the peer.
+      - >-
+        temporal operator namespace create
+        --address {{.CLUSTER_A_ADDRESS}}
+        --namespace {{.NAMESPACE}}
+        --global
+        --cluster cluster-a
+        --cluster cluster-b
+        --active-cluster cluster-a
+        --retention {{.RETENTION}}
+
+  failover:
+    desc: Promote a cluster to active, e.g. task failover TO=cluster-b
+    vars:
+      TO: '{{.TO | default "cluster-b"}}'
+      # Address the cluster being promoted, not a fixed one:
+      # in a real failover the other side may be unreachable.
+      ADDRESS: '{{if eq .TO "cluster-a"}}{{.CLUSTER_A_ADDRESS}}{{else}}{{.CLUSTER_B_ADDRESS}}{{end}}'
+    preconditions:
+      - sh: test "{{.TO}}" = "cluster-a" || test "{{.TO}}" = "cluster-b"
+        msg: 'TO must be cluster-a or cluster-b (got "{{.TO}}")'
+    cmds:
+      # Failover is a metadata update on the namespace, not a
+      # data movement: it raises the namespace failover version
+      # and both clusters converge on the new active side.
+      # Workers polling the promoted cluster start receiving
+      # tasks; nothing is redeployed.
+      - >-
+        temporal operator namespace update
+        --address {{.ADDRESS}}
+        --namespace {{.NAMESPACE}}
+        --active-cluster {{.TO}}
+      - task: status
+
+  status:
+    desc: Show the replication state of the namespace on both clusters
+    silent: true
+    cmds:
+      - 'echo "=== cluster-a ({{.CLUSTER_A_ADDRESS}}) ==="'
+      - >-
+        temporal operator namespace describe
+        --address {{.CLUSTER_A_ADDRESS}}
+        --namespace {{.NAMESPACE}}
+      - 'echo "=== cluster-b ({{.CLUSTER_B_ADDRESS}}) ==="'
+      - >-
+        temporal operator namespace describe
+        --address {{.CLUSTER_B_ADDRESS}}
+        --namespace {{.NAMESPACE}}
+
+  clusters:
+    desc: List the clusters each side knows about
+    silent: true
+    cmds:
+      - 'echo "=== known to cluster-a ==="'
+      - temporal operator cluster list --address {{.CLUSTER_A_ADDRESS}}
+      - 'echo "=== known to cluster-b ==="'
+      - temporal operator cluster list --address {{.CLUSTER_B_ADDRESS}}
+
+  demo-start:
+    desc: Start a workflow on the active cluster to observe replication
+    cmds:
+      # No worker and no application code are needed to see
+      # replication at work: starting a workflow writes a
+      # WorkflowExecutionStarted event, which the standby
+      # cluster receives and applies. The execution stays
+      # pending on its task queue, and that is the point —
+      # the *history* is what replicates.
+      - >-
+        temporal workflow start
+        --address {{.CLUSTER_A_ADDRESS}}
+        --namespace {{.NAMESPACE}}
+        --task-queue demo
+        --type DemoWorkflow
+        --workflow-id "demo-$(date +%s)"
+
+  demo-list:
+    desc: List the namespace workflows as seen from each cluster
+    silent: true
+    cmds:
+      - 'echo "=== cluster-a ==="'
+      - >-
+        temporal workflow list
+        --address {{.CLUSTER_A_ADDRESS}}
+        --namespace {{.NAMESPACE}}
+      - 'echo "=== cluster-b ==="'
+      - >-
+        temporal workflow list
+        --address {{.CLUSTER_B_ADDRESS}}
+        --namespace {{.NAMESPACE}}
+
+  info:
+    desc: Print the endpoints of both clusters
+    silent: true
+    cmds:
+      - |
+        cat <<EOF
+        cluster-a  UI   http://temporal-a.127-0-0-1.nip.io:8080
+                   gRPC temporal-a.127-0-0-1.nip.io:7233
+        cluster-b  UI   http://temporal-b.127-0-0-1.nip.io:8081
+                   gRPC temporal-b.127-0-0-1.nip.io:7234
+        namespace  {{.NAMESPACE}} (global)
+        EOF
+
+  net-delete:
+    desc: Remove the shared XDC network
+    # Teardown lives here rather than in the cluster taskfile
+    # because the network is shared: it must outlive either
+    # cluster and only go away once both are gone.
+    status:
+      - "! {{.PROVIDER}} network inspect {{.XDC_NETWORK}} >/dev/null 2>&1"
+    cmds:
+      - "{{.PROVIDER}} network rm {{.XDC_NETWORK}}"
+
+  lint:
+    desc: Lint YAML and build both routing overlays
+    cmds:
+      - yamllint .
+      - for: ["cluster-a", "cluster-b"]
+        cmd: kustomize build k8s/routing/{{.ITEM}} > /dev/null

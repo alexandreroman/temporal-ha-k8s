@@ -1,0 +1,37 @@
+# Gateway accepting both HTTPRoute (Web UI) and GRPCRoute
+# (frontend) from any namespace.
+#
+# Declared by hand rather than through the Traefik chart:
+# the chart does not expose allowedRoutes.kinds in its
+# values, and the gRPC listener must reject HTTPRoute so a
+# stray HTTP route cannot capture Temporal's gRPC port.
+# The GatewayClass it binds to still comes from the chart.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: traefik-gateway
+  namespace: traefik
+spec:
+  gatewayClassName: traefik
+  listeners:
+    - name: web
+      port: 8000
+      protocol: HTTP
+      allowedRoutes:
+        namespaces:
+          from: All
+        kinds:
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute
+    # Matches the Traefik "grpc" entrypoint (container port
+    # 9233), exposed as NodePort 30723 and mapped by kind to
+    # host port 7233 on cluster-a and 7234 on cluster-b.
+    - name: grpc
+      port: 9233
+      protocol: HTTP
+      allowedRoutes:
+        namespaces:
+          from: All
+        kinds:
+          - group: gateway.networking.k8s.io
+            kind: GRPCRoute
