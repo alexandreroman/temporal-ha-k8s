@@ -37,12 +37,11 @@ prerequisite, to gain an offline-reproducibility property
 the project does not have — `task up` already pulls three
 Helm charts and a dozen container images.
 
-This diverges from the sibling `temporal-k8s` project,
-which vendors everything. That is defensible there because
-Flux CD reconciles and rolls back HelmReleases
-automatically; here a human runs `helm upgrade`, so the
-risk profile is different. Do not copy that convention
-back over.
+Vendoring everything is defensible in a GitOps setup, where
+a reconciler such as Flux CD upgrades and rolls back
+HelmReleases automatically; here a human runs
+`helm upgrade`, so the risk profile is different. Do not
+adopt that convention.
 
 **How to apply:** before installing any new CRD, check
 whether its chart already ships it. If yes, do nothing. If
