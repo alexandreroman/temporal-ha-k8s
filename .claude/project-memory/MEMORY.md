@@ -33,3 +33,4 @@
 - [Temporal XDC bootstrap constraints](references/project_xdc_bootstrap.md) — the startup and convergence rules that shape the peering procedure
 - [Global namespace deletion is per-cluster](references/project_global_namespace_deletion.md) — deletion does not replicate; both sides must be cleaned
 - [No GitOps, no application code](references/project_scope.md) — deployment is imperative via Task; the repo ships no workflow code
+- [Dependency versions are bumped by hand](references/project_no_dependency_bot.md) — no update bot; ask before adding one

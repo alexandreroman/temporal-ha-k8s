@@ -14,8 +14,7 @@ Two deliberate scope boundaries:
   `temporal-k8s` project, deployment is imperative:
   `helm upgrade --install` and `kubectl apply -k`, driven
   by `taskfiles/cluster.yml`. Chart versions are pinned in
-  that Taskfile rather than in HelmRelease manifests, with
-  `# renovate:` comments so Renovate still tracks them.
+  that Taskfile rather than in HelmRelease manifests.
 - **No application code.** The repository ships no
   worker, no workflow, no activity. Replication is
   demonstrated with `task demo-start`, which starts a

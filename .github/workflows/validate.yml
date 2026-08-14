@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 
-# Pinned tool versions kept in one place for easy bumping (Renovate-friendly).
+# Pinned tool versions kept in one place for easy bumping.
 # Chart versions deliberately do not appear here: they live in
 # taskfiles/cluster.yml, and the helm-template job goes through Task to reach
 # them, so there is only ever one place to bump.

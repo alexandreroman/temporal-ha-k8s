@@ -14,23 +14,18 @@ vars:
   # experimental-install.yaml as release assets, and the
   # Traefik chart does not install these CRDs. So they are
   # applied straight from the pinned release asset.
-  # renovate: datasource=github-releases depName=kubernetes-sigs/gateway-api
   GATEWAY_API_VERSION: "v1.6.1"
   GATEWAY_API_URL: >-
     https://github.com/kubernetes-sigs/gateway-api/releases/download/{{.GATEWAY_API_VERSION}}/standard-install.yaml
 
   # Chart versions are pinned here rather than in the values
   # files, so a single grep shows everything this project
-  # deploys. Renovate picks them up via the custom manager in
-  # .github/renovate.json.
+  # deploys.
   CNPG_CHART_REPO: https://cloudnative-pg.github.io/charts
-  # renovate: datasource=helm registryUrl=https://cloudnative-pg.github.io/charts depName=cloudnative-pg
   CNPG_CHART_VERSION: "0.29.0"
   TRAEFIK_CHART_REPO: https://traefik.github.io/charts
-  # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik
   TRAEFIK_CHART_VERSION: "41.2.0"
   TEMPORAL_CHART_REPO: https://go.temporal.io/helm-charts
-  # renovate: datasource=helm registryUrl=https://go.temporal.io/helm-charts depName=temporal
   TEMPORAL_CHART_VERSION: "1.6.0"
 
 tasks:
@@ -236,8 +231,7 @@ tasks:
       # A dry run of the three installs above, reusing their
       # pinned versions and their values files so CI cannot
       # validate a different set of charts than a deploy
-      # installs — the versions are single-sourced in this file
-      # and Renovate tracks them there.
+      # installs — the versions are single-sourced in this file.
       #
       # No --kube-context and no --wait: this has to pass on a
       # machine with no cluster at all.

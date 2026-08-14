@@ -20,8 +20,7 @@ No CRD is vendored in this repository, and there is no
   Traefik chart has no option to install them. It is
   therefore applied with `kubectl apply --server-side -f`
   from the asset URL pinned by `GATEWAY_API_VERSION` in
-  `taskfiles/cluster.yml`, tracked by a Renovate custom
-  manager.
+  `taskfiles/cluster.yml`.
 
 **Why:** a chart that ships CRDs as *templates* manages
 them better than vendoring can. CNPG is the reference case:
@@ -47,6 +46,5 @@ back over.
 
 **How to apply:** before installing any new CRD, check
 whether its chart already ships it. If yes, do nothing. If
-no, pin an upstream release asset in the Taskfile with a
-`# renovate:` comment. Do not reintroduce a `crds/`
-directory or vendir.
+no, pin an upstream release asset in the Taskfile. Do not
+reintroduce a `crds/` directory or vendir.
