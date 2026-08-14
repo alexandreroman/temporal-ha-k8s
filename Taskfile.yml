@@ -279,16 +279,34 @@ tasks:
       # show the two sides agreeing — the convergence being
       # demonstrated — instead of a snapshot that reads like a
       # split brain.
+      #
+      # A peer that answers and a peer that is down are two
+      # different situations: the first converges within seconds,
+      # the second cannot converge at all until it returns. Only
+      # the first is worth waiting 60s for.
       - cmd: |
+          unreachable=0
           for attempt in $(seq 1 30); do
-            if temporal operator namespace describe \
+            if peer_state=$(temporal operator namespace describe \
               --address {{.PEER_ADDRESS}} \
-              --namespace {{.NAMESPACE}} 2>/dev/null \
-              | grep -qE "ActiveClusterName[[:space:]]+{{.TO}}"; then
-              echo "[failover] {{.PEER_ADDRESS}} reports {{.TO}} as active"
-              exit 0
+              --namespace {{.NAMESPACE}} 2>/dev/null); then
+              # Reset on every answer, so a transient blip during
+              # a planned failover cannot cut the wait short.
+              unreachable=0
+              if echo "$peer_state" | grep -qE "ActiveClusterName[[:space:]]+{{.TO}}"; then
+                echo "[failover] {{.PEER_ADDRESS}} reports {{.TO}} as active"
+                exit 0
+              fi
+              echo "[failover] waiting for {{.PEER_ADDRESS}} to report {{.TO}} as active ($attempt/30)"
+            else
+              unreachable=$((unreachable + 1))
+              if [ "$unreachable" -ge 3 ]; then
+                echo "[failover] {{.PEER_ADDRESS}} is down: this is an unplanned failover"
+                echo "[failover] {{.TO}} is active and serving; the peer converges on its own once it is back"
+                exit 0
+              fi
+              echo "[failover] {{.PEER_ADDRESS}} unreachable ($unreachable/3)"
             fi
-            echo "[failover] waiting for {{.PEER_ADDRESS}} to report {{.TO}} as active ($attempt/30)"
             sleep 2
           done
           # Not an error: the promotion itself succeeded, and the
@@ -302,16 +320,32 @@ tasks:
     desc: Show the replication state of the namespace on both clusters
     silent: true
     cmds:
-      - 'echo "=== cluster-a ({{.CLUSTER_A_ADDRESS}}) ==="'
-      - >-
-        temporal operator namespace describe
-        --address {{.CLUSTER_A_ADDRESS}}
-        --namespace {{.NAMESPACE}}
-      - 'echo "=== cluster-b ({{.CLUSTER_B_ADDRESS}}) ==="'
-      - >-
-        temporal operator namespace describe
-        --address {{.CLUSTER_B_ADDRESS}}
-        --namespace {{.NAMESPACE}}
+      # A cluster that does not answer is a status, not an
+      # error: this task is the one to run *during* an outage,
+      # and `failover` ends on it, where the peer may
+      # legitimately be down. Each side is therefore reported on
+      # its own and the task keeps going, so a dead cluster-a
+      # never hides the state of cluster-b.
+      - |
+        reachable=0
+        describe_cluster() {
+          name=$1
+          address=$2
+          echo "=== $name ($address) ==="
+          if temporal operator namespace describe \
+            --address "$address" \
+            --namespace {{.NAMESPACE}} 2>/dev/null; then
+            reachable=$((reachable + 1))
+          else
+            echo "unreachable: no answer from $address"
+          fi
+        }
+        describe_cluster cluster-a {{.CLUSTER_A_ADDRESS}}
+        describe_cluster cluster-b {{.CLUSTER_B_ADDRESS}}
+        if [ "$reachable" -eq 0 ]; then
+          echo "[status] neither cluster answered" >&2
+          exit 1
+        fi
 
   clusters:
     desc: List the clusters each side knows about

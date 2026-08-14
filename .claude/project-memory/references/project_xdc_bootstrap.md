@@ -63,5 +63,16 @@ that is the mechanism working, not a fault. Every one of
 those gates is bounded at 60s with a 2s interval, and the
 two namespace-metadata waits report the lagging side and let
 the pipeline continue, because the write they follow has
-already succeeded. See also [Shared vs per-cluster
-configuration split](project_config_split.md).
+already succeeded.
+
+A peer that answers and a peer that is down are distinct
+outcomes for the `failover` wait: three consecutive
+unreachable probes end it successfully, since a cluster that
+is down converges only once it returns, while any answer
+resets that count so a blip cannot cut a planned failover
+short. `task status` follows the same principle — an
+unreachable cluster is reported as a status line, both sides
+are always described, and the task succeeds as long as one
+side answers, which keeps it usable during an outage and safe
+to call at the end of `failover`. See also [Shared vs
+per-cluster configuration split](project_config_split.md).

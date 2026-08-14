@@ -142,6 +142,25 @@ both clusters converge on the new active side. Because
 client left pointing at the standby cluster keeps working —
 its write calls are forwarded to whichever cluster is active.
 
+The same command covers the unplanned case — the active
+cluster is genuinely down and the passive has to take over.
+`task failover TO=<cluster>` addresses the cluster being
+*promoted*, never a fixed one, so it still works while the
+other side is unreachable. Stop `cluster-a`'s node container
+and promote `cluster-b`:
+
+```sh
+docker stop temporal-a-control-plane   # or podman stop
+task failover TO=cluster-b
+```
+
+`cluster-b` then serves the namespace on its own and accepts
+new workflows. Workflow history that replicated before the
+outage is on `cluster-b`; the most recent events may not be,
+per the replication lag noted above. Nothing has to be
+re-run once `cluster-a` comes back: namespace metadata
+replicates, so it picks up the new active cluster by itself.
+
 ### Other tasks
 
 ```sh
