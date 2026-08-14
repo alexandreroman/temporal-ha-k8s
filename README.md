@@ -1,4 +1,4 @@
-# temporal-ha-k8s
+# Temporal Multi-Cluster Replication on Kubernetes
 
 Runs Temporal in active/passive high availability across two
 Kubernetes clusters, so you can trigger a real namespace
@@ -25,9 +25,6 @@ committing to a topology.
 - **Each cluster deploys itself** — Flux CD runs in both
   clusters and reconciles them from that artifact, ordering
   the layers by declared dependency.
-- **No application code required** — replication is
-  demonstrated with the Temporal CLI alone, with no worker
-  to write or deploy.
 - **One command up, one command down** — `task up` builds
   the pair, connects them, and creates the replicated
   namespace.
@@ -64,12 +61,6 @@ Temporal Cloud's HA Namespaces. Four properties matter here:
 - [kubectl](https://kubernetes.io/docs/tasks/tools/)
 - [Temporal CLI](https://docs.temporal.io/cli)
 - [Task](https://taskfile.dev/)
-- [Flux CLI](https://fluxcd.io/flux/installation/) — only to
-  publish a config artifact from a local checkout, see
-  [Deploying your own changes](#deploying-your-own-changes)
-- [yamllint](https://github.com/adrienverge/yamllint) — only to
-  lint the YAML files in the repository, see `task lint` under
-  [Other tasks](#other-tasks)
 
 ## Getting Started
 
@@ -123,9 +114,9 @@ task down
 
 ### Observe replication
 
-Start a workflow on the active cluster. No worker is needed
-— starting it writes a `WorkflowExecutionStarted` event, and
-that history is what replicates:
+Start a workflow on the active cluster. Starting it writes a
+`WorkflowExecutionStarted` event, and that history is what
+replicates:
 
 ```sh
 task demo-start
@@ -274,9 +265,9 @@ graph LR
         TB --> DB
     end
 
-    CLI -->|":7233 via Traefik"| TA
-    CLI -.->|":7234 via Traefik"| TB
-    TA <==>|"XDC replication<br/>NodePort 30733"| TB
+    CLI -->|":7233"| TA
+    CLI -.->|":7234"| TB
+    TA <==>|"XDC replication"| TB
 ```
 
 Client traffic reaches each cluster through Traefik and the
@@ -307,16 +298,6 @@ operations.
 | `bootstrap/fluxcd/`     | The artifact source and the four layer definitions, plus one overlay per cluster |
 | `deploy/`               | The config artifact: the four layers, byte-identical on both clusters |
 | `taskfiles/cluster.yml` | The single deployment procedure, included once per cluster            |
-
-No CRD is vendored in this repository. CloudNativePG ships
-its own as chart templates, so a chart upgrade upgrades them
-too. Traefik's HelmRelease skips the CRDs it bundles: the
-`traefik.io` ones go unused here, since routing goes through
-the Gateway API, and its copies of the Gateway API CRDs
-predate the pinned version. The Gateway API itself has no
-chart at all — upstream publishes only
-`standard-install.yaml` — so the `crds` layer references that
-pinned release asset directly as a Kustomize remote base.
 
 ## Contributing
 

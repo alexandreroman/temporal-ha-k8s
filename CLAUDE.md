@@ -1,9 +1,9 @@
-# temporal-ha-k8s
+# Temporal Multi-Cluster Replication on Kubernetes
 
-Demonstrates Temporal's active/passive high availability
-across two Kubernetes clusters, using multi-cluster (XDC)
-replication — for testing and development only, **not**
-production-ready.
+Demonstrates Temporal's multi-cluster (XDC) replication
+across two Kubernetes clusters, giving active/passive high
+availability with namespace failover — for testing and
+development only, **not** production-ready.
 
 See [README.md](README.md) for full documentation.
 
@@ -84,33 +84,15 @@ Never use the built-in auto-memory system
 (`~/.claude/projects/.../memory/`) for project context —
 it is local and not shared with the team.
 
+Coding conventions live there too — Markdown style, version
+policy, the shared vs per-cluster Temporal configuration
+split, and what stays imperative in Task. Read `MEMORY.md`
+before writing any file, and open the notes it points at
+that the task touches.
+
 ## Conventions
 
-- Line length limits for readability:
-  - Text / Markdown: 80 columns max
-  - Code / YAML: 120 columns max
-- Follow standard Markdown conventions: blank line
-  before and after headings, blank line before and
-  after lists, fenced code blocks with a language tag
-- Always use the latest stable version of charts, images,
-  and tools — verify against the official source before
-  pinning. The one exception is the PostgreSQL operand,
-  held at major 16 (see project memory).
-- Some values are correctness constraints, not
-  preferences: `numHistoryShards` and
-  `failoverVersionIncrement` must be identical on both
-  clusters, while `initialFailoverVersion` must be unique
-  per cluster. The shared half is literal in `deploy/`,
-  which both clusters pull from the same artifact; the
-  unique half comes from the `cluster-config` ConfigMap
-  through Flux `postBuild` substitution. Adding a Temporal
-  value means deciding which of the two it is.
-- Flux substitutes in strict mode: an unresolved `${...}`
-  fails the whole layer, so a literal `${...}` bound for a
-  downstream tool must be written `$${...}`.
-- XDC peering, global-namespace creation and failover are
-  imperative operations in `Taskfile.yml`. They are
-  cross-cluster or act on runtime state, and declaring them
-  would have Flux reconcile a failover away.
-- The repo ships no application code, deliberately. Do not
-  add a worker without asking.
+Line length limits, which apply to every edit:
+
+- Text / Markdown: 80 columns max
+- Code / YAML: 120 columns max
