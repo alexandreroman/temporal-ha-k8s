@@ -53,6 +53,9 @@ type Observation struct {
 	History    HistoryTail
 	HistoryErr error
 
+	Execution    ExecutionState
+	ExecutionErr error
+
 	Query QueryReading
 }
 
@@ -97,6 +100,7 @@ func (r *Reader) Observe(ctx context.Context, callTimeout time.Duration) Observa
 	run(func(ctx context.Context) { obs.Clusters, obs.ClustersErr = r.clusters(ctx) })
 	run(func(ctx context.Context) { obs.Pollers, obs.PollersErr = r.pollers(ctx) })
 	run(func(ctx context.Context) { obs.History, obs.HistoryErr = r.historyTail(ctx) })
+	run(func(ctx context.Context) { obs.Execution, obs.ExecutionErr = r.execution(ctx) })
 	run(func(ctx context.Context) { obs.Query = r.queryHeartbeat(ctx) })
 
 	wg.Wait()
@@ -214,6 +218,31 @@ func (r *Reader) historyTail(ctx context.Context) (HistoryTail, error) {
 	}
 	newest := events[0]
 	return HistoryTail{EventAt: newest.GetEventTime().AsTime(), Version: newest.GetVersion()}, nil
+}
+
+// execution reads the heartbeat's own health.
+//
+// DescribeWorkflowExecution is the API that reports a workflow task being
+// retried, which is the difference between an execution that is stuck and a
+// cluster that is gone. The two are otherwise identical on screen: both stop
+// the counter and both leave the query unanswered.
+func (r *Reader) execution(ctx context.Context) (ExecutionState, error) {
+	resp, err := r.client.DescribeWorkflowExecution(ctx, heartbeat.WorkflowID, "")
+	if err != nil {
+		// A cluster that holds no such execution answered the question, so it
+		// reports no execution running rather than a read that failed.
+		var notFound *serviceerror.NotFound
+		if errors.As(err, &notFound) {
+			return ExecutionState{}, nil
+		}
+		return ExecutionState{}, fmt.Errorf("describe %s: %w", heartbeat.WorkflowID, err)
+	}
+
+	info := resp.GetWorkflowExecutionInfo()
+	return ExecutionState{
+		Running:            info.GetStatus() == enums.WORKFLOW_EXECUTION_STATUS_RUNNING,
+		PendingTaskAttempt: resp.GetPendingWorkflowTask().GetAttempt(),
+	}, nil
 }
 
 func (r *Reader) queryHeartbeat(ctx context.Context) QueryReading {

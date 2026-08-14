@@ -20,10 +20,17 @@ between recorded ticks, and two instances reading the same
 execution reach the same answer — including one that started
 after the outage it reports.
 
-A value that genuinely cannot be derived that way stays local
-to the instance and says so on screen. The ribbon is the
-example: it is one instance's own observation, with a distinct
-`unknown` state for seconds that instance could not read.
+The ribbon follows the same rule. Each of its seconds is drawn
+from the retained ticks — a bar where a tick falls, a gap where
+the interval bounding that second is silent — so an instance
+that just started renders the same window as one that has been
+watching for an hour. A restart costs the strip nothing.
+
+A value that genuinely cannot be derived stays local to the
+instance and says so on screen. The ribbon's `unknown` state is
+the example: it covers the seconds past the newest recorded
+tick while reads are failing, which is the one span no history
+accounts for.
 
 The cost is bounded memory: a derived number only covers the
 ticks the execution still retains (`RetainedTicks`), so a gap

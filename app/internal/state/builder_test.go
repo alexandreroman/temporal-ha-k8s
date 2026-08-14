@@ -41,6 +41,7 @@ func observation(at time.Time, active string, tick int, tickCluster string) temp
 		Clusters:  group,
 		Pollers:   []temporalx.Poller{{Identity: "worker-a", LastSeen: at.Add(-300 * time.Millisecond)}},
 		History:   temporalx.HistoryTail{EventAt: at.Add(-400 * time.Millisecond), Version: 11},
+		Execution: temporalx.ExecutionState{Running: true, PendingTaskAttempt: 1},
 		Query: temporalx.QueryReading{
 			State: heartbeat.State{
 				Tick:  tick,
@@ -49,6 +50,20 @@ func observation(at time.Time, active string, tick int, tickCluster string) temp
 			Latency: 11 * time.Millisecond,
 		},
 	}
+}
+
+// ticksEvery records one tick a second, the way an uninterrupted heartbeat
+// does, so a test can hand a builder the history an execution would carry.
+func ticksEvery(from time.Time, count int, cluster string) []heartbeat.Tick {
+	ticks := make([]heartbeat.Tick, 0, count)
+	for i := range count {
+		ticks = append(ticks, heartbeat.Tick{
+			N:       i + 1,
+			Cluster: cluster,
+			At:      from.Add(time.Duration(i) * time.Second),
+		})
+	}
+	return ticks
 }
 
 func TestUpdateFillsTheLocalCard(t *testing.T) {
@@ -275,32 +290,99 @@ func TestUpdateDrawsAnUnreadSecondAsUnknown(t *testing.T) {
 	}
 }
 
-func TestUpdateDrawsOneRibbonSlotPerSecond(t *testing.T) {
+// TestUpdateDrawsTheRibbonFromTheTickHistory pins the premise of the screen on
+// the strip as well as on the figures: the window comes out of the execution,
+// so an instance polling for the first time draws the one an instance that
+// watched every second of it draws.
+func TestUpdateDrawsTheRibbonFromTheTickHistory(t *testing.T) {
 	t.Parallel()
 
-	b := state.NewBuilder("frontend-a", clusterA, "demo")
-	for i := range 5 {
-		b.Update(observation(epoch.Add(time.Duration(i)*time.Second), clusterA, i+1, clusterA), nil)
+	const seconds = 30
+	history := ticksEvery(epoch, seconds, clusterA)
+	newest := epoch.Add(time.Duration(seconds-1) * time.Second)
+
+	watching := state.NewBuilder("frontend-a", clusterA, "demo")
+	var watched state.Snapshot
+	for i := range seconds {
+		obs := observation(epoch.Add(time.Duration(i)*time.Second), clusterA, i+1, clusterA)
+		obs.Query.State.Ticks = history[:i+1]
+		watched = watching.Update(obs, nil)
 	}
 
-	// One cycle is skipped entirely, and its second must still be drawn.
-	snapshot := b.Update(observation(epoch.Add(6*time.Second), clusterA, 6, clusterA), nil)
+	// The instance that just started, on its very first cycle.
+	obs := observation(newest, clusterA, seconds, clusterA)
+	obs.Query.State.Ticks = history
+	fresh := state.NewBuilder("frontend-b", clusterB, "demo").Update(obs, nil)
 
-	if len(snapshot.Ribbon) != 7 {
-		t.Fatalf("got %d ribbon slots, want 7 (one per second from the epoch)", len(snapshot.Ribbon))
+	if len(fresh.Ribbon) != seconds {
+		t.Fatalf("the first update drew %d ribbon slots, want %d: the tick history covers them all",
+			len(fresh.Ribbon), seconds)
 	}
-	for i, slot := range snapshot.Ribbon {
+	for i, slot := range fresh.Ribbon {
 		want := epoch.Add(time.Duration(i) * time.Second)
 		if !slot.At.Equal(want) {
 			t.Errorf("slot %d at %s, want %s", i, slot.At, want)
 		}
+		if slot.State != state.RibbonTick || slot.Cluster != clusterA {
+			t.Errorf("slot %d = %+v, want a %q executed by %s", i, slot, state.RibbonTick, clusterA)
+		}
 	}
-	if snapshot.Ribbon[0].State != state.RibbonTick {
-		t.Errorf("the first slot = %q, want %q: a tick was observed in that second", snapshot.Ribbon[0].State,
-			state.RibbonTick)
+	if !reflect.DeepEqual(fresh.Ribbon, watched.Ribbon) {
+		t.Errorf("the instance that just started drew %+v, want the window the watching one drew: %+v",
+			fresh.Ribbon, watched.Ribbon)
 	}
-	if slot := snapshot.Ribbon[5]; slot.State != state.RibbonUnknown {
-		t.Errorf("the skipped second = %+v, want state %q: no cycle read it", slot, state.RibbonUnknown)
+}
+
+func TestUpdateDrawsTheGapTheHistoryRecords(t *testing.T) {
+	t.Parallel()
+
+	// Ten seconds separate the two recorded ticks, so the heartbeat was silent
+	// through every second between them.
+	obs := observation(epoch.Add(10*time.Second), clusterB, 2, clusterB)
+	obs.Query.State.Ticks = []heartbeat.Tick{
+		{N: 1, Cluster: clusterA, At: epoch},
+		{N: 2, Cluster: clusterB, At: epoch.Add(10 * time.Second)},
+	}
+
+	ribbon := state.NewBuilder("frontend-a", clusterA, "demo").Update(obs, nil).Ribbon
+
+	if len(ribbon) != 11 {
+		t.Fatalf("got %d ribbon slots, want 11 (one per second from the epoch)", len(ribbon))
+	}
+	for i, slot := range ribbon[1:10] {
+		if slot.State != state.RibbonGap {
+			t.Errorf("slot %d = %+v, want state %q: the execution recorded no tick in that second",
+				i+1, slot, state.RibbonGap)
+		}
+	}
+	if first, last := ribbon[0], ribbon[10]; first.State != state.RibbonTick || last.State != state.RibbonTick {
+		t.Errorf("the ends of the gap = %q and %q, want both %q: a tick was recorded in each",
+			first.State, last.State, state.RibbonTick)
+	}
+}
+
+func TestUpdateFillsASkippedCycleFromTheHistory(t *testing.T) {
+	t.Parallel()
+
+	b := state.NewBuilder("frontend-a", clusterA, "demo")
+	history := ticksEvery(epoch, 7, clusterA)
+	for i := range 5 {
+		obs := observation(epoch.Add(time.Duration(i)*time.Second), clusterA, i+1, clusterA)
+		obs.Query.State.Ticks = history[:i+1]
+		b.Update(obs, nil)
+	}
+
+	// One cycle is skipped entirely, and the execution accounts for its second.
+	obs := observation(epoch.Add(6*time.Second), clusterA, 7, clusterA)
+	obs.Query.State.Ticks = history
+	snapshot := b.Update(obs, nil)
+
+	if len(snapshot.Ribbon) != 7 {
+		t.Fatalf("got %d ribbon slots, want 7 (one per second from the epoch)", len(snapshot.Ribbon))
+	}
+	if slot := snapshot.Ribbon[5]; slot.State != state.RibbonTick || slot.Cluster != clusterA {
+		t.Errorf("the second no cycle read = %+v, want a %q executed by %s: the execution recorded one",
+			slot, state.RibbonTick, clusterA)
 	}
 	if snapshot.Ribbon[len(snapshot.Ribbon)-1].Cluster != clusterA {
 		t.Error("the newest slot names no cluster, want cluster-a")
@@ -419,13 +501,15 @@ func TestUpdateMarksAFailoverThatStoppedService(t *testing.T) {
 	t.Parallel()
 
 	b := state.NewBuilder("frontend-a", clusterA, "demo")
-	b.Update(observation(epoch, clusterA, 1, clusterA), nil)
 
-	// Service stops for ten seconds, then cluster-b takes over mid-outage.
+	// The execution records one tick and nothing after it, and cluster-b takes
+	// over mid-outage.
+	recorded := []heartbeat.Tick{{N: 1, Cluster: clusterA, At: epoch}}
 	failoverAt := epoch.Add(6 * time.Second)
 	var snapshot state.Snapshot
-	for i := 1; i <= 10; i++ {
+	for i := range 11 {
 		obs := observation(epoch.Add(time.Duration(i)*time.Second), clusterA, 1, clusterA)
+		obs.Query.State.Ticks = recorded
 		obs.Namespace.Failovers = []temporalx.Failover{{At: failoverAt, Version: 12}}
 		snapshot = b.Update(obs, nil)
 	}
@@ -435,6 +519,59 @@ func TestUpdateMarksAFailoverThatStoppedService(t *testing.T) {
 	}
 	if !snapshot.Marks[0].Unplanned {
 		t.Error("the marker reads as planned, want it unplanned: the ribbon shows a stop around it")
+	}
+}
+
+// TestUpdateReportsTheExecutionHealth covers the failure a cluster card cannot
+// express: an execution that keeps retrying its workflow task stops the counter
+// and stops answering queries, exactly as an unreachable cluster does.
+func TestUpdateReportsTheExecutionHealth(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		read temporalx.ExecutionState
+		err  error
+		want state.Execution
+	}{
+		{
+			name: "the workflow task is on its first attempt",
+			read: temporalx.ExecutionState{Running: true, PendingTaskAttempt: 1},
+			want: state.Execution{Known: true, Running: true, Advancing: true, WorkflowTaskAttempt: 1},
+		},
+		{
+			name: "the workflow task keeps being retried",
+			read: temporalx.ExecutionState{Running: true, PendingTaskAttempt: 7},
+			want: state.Execution{Known: true, Running: true, WorkflowTaskAttempt: 7},
+		},
+		{
+			name: "the cluster holds no execution",
+			read: temporalx.ExecutionState{},
+			want: state.Execution{Known: true},
+		},
+		{
+			// Nobody could ask, so nothing about the execution is claimed —
+			// least of all that it is stuck.
+			name: "the execution could not be read",
+			read: temporalx.ExecutionState{Running: true, PendingTaskAttempt: 7},
+			err:  errors.New("context deadline exceeded"),
+			want: state.Execution{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			obs := observation(epoch, clusterA, 1, clusterA)
+			obs.Execution = tt.read
+			obs.ExecutionErr = tt.err
+
+			got := state.NewBuilder("frontend-a", clusterA, "demo").Update(obs, nil).Execution
+			if got != tt.want {
+				t.Errorf("execution health = %+v, want %+v", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -455,9 +592,15 @@ func TestSnapshotJSONNames(t *testing.T) {
 
 	wantSnapshot := []string{
 		"servedBy", "readingCluster", "generatedAt", "activeCluster", "namespace",
-		"tick", "longestGapMs", "gaps", "failovers", "ribbon", "ticks", "marks", "clusters",
+		"tick", "longestGapMs", "gaps", "failovers", "execution", "ribbon", "ticks", "marks", "clusters",
 	}
 	assertKeys(t, "snapshot", decoded, wantSnapshot)
+
+	var execution map[string]json.RawMessage
+	if err := json.Unmarshal(decoded["execution"], &execution); err != nil {
+		t.Fatalf("unmarshal the execution health: %v", err)
+	}
+	assertKeys(t, "execution health", execution, []string{"known", "running", "advancing", "workflowTaskAttempt"})
 
 	var ribbon []map[string]json.RawMessage
 	if err := json.Unmarshal(decoded["ribbon"], &ribbon); err != nil {

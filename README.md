@@ -219,6 +219,31 @@ missing when no tick was recorded. A cluster the page cannot
 read is drawn as *not observed* rather than as healthy — the
 screen never claims a reading it does not have.
 
+Both the ribbon and the gap figures above it are read back
+from that execution, so a restarted application, or the other
+frontend taking over, shows the same window of history.
+
+One execution outlives the containers, so a rebuilt image can
+meet a heartbeat started by the code it replaced. When the
+running execution cannot process its workflow task, Temporal
+retries that task indefinitely: the counter stops and queries
+go unanswered, which looks exactly like an unreachable
+cluster. The page tells the two apart — it reports the
+retrying workflow task and its attempt count next to the
+durable execution, and says that this is the execution rather
+than the cluster.
+
+Terminate the execution so the frontends start a fresh one,
+on the code the workers now hold:
+
+```sh
+task demo-reset
+```
+
+The screen never does this by itself. Destroying a durable
+execution is a deliberate act: the application reports the
+condition and a human runs the reset.
+
 Stop the application on its own with `task demo-down`.
 `task down` stops it too, before removing the shared network
 its containers are attached to.

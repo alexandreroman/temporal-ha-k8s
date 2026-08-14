@@ -24,8 +24,9 @@ const markWindow = 5 * time.Second
 
 // Builder folds a stream of poll cycles into the snapshot the page renders.
 //
-// It owns the running measurements no single cycle can hold — the ribbon, the
-// recorded past — and it is safe for the HTTP handlers to read at any time.
+// It owns what no single cycle holds — the execution's recorded past and the
+// verdicts drawn from it — and it is safe for the HTTP handlers to read at any
+// time.
 type Builder struct {
 	instance  string
 	cluster   string
@@ -33,10 +34,6 @@ type Builder struct {
 
 	mu     sync.Mutex
 	latest Snapshot
-
-	ribbon      []RibbonSlot
-	lastTickAt  time.Time
-	lastCluster string
 
 	// The execution's recorded past survives a failed read: a tick that
 	// happened, or a failover that landed, does not un-happen because one poll
@@ -91,10 +88,10 @@ func (b *Builder) Update(obs temporalx.Observation, peer *Snapshot) Snapshot {
 
 	now := obs.At.UTC().Truncate(time.Second)
 	b.rememberTopology(obs)
-	b.recordTicks(now, obs.Query)
-	b.recordSecond(now, obs.Query.Err == nil)
-	b.rememberFailovers(obs)
+	b.recordTicks(obs.Query)
 
+	ribbon := buildRibbon(now, b.ticks, obs.Query.Err == nil)
+	b.rememberFailovers(obs, ribbon)
 	gaps, longestGap := gapAnalysis(b.ticks)
 
 	active := obs.Namespace.ActiveCluster
@@ -116,10 +113,11 @@ func (b *Builder) Update(obs temporalx.Observation, peer *Snapshot) Snapshot {
 		LongestGapMs:   longestGap.Milliseconds(),
 		Gaps:           gaps,
 		Failovers:      b.failovers,
-		Ribbon:         nonNil(slices.Clone(b.ribbon)),
+		Execution:      executionHealth(obs),
+		Ribbon:         nonNil(ribbon),
 		Ticks:          nonNil(slices.Clone(b.ticks)),
 		Marks:          nonNil(slices.Clone(b.marks)),
-		Clusters:       orderCards(b.localCard(obs, now, active), peerCard(peer, peerName)),
+		Clusters:       orderCards(b.localCard(obs, now, active, ribbon), peerCard(peer, peerName)),
 	}
 	return b.latest
 }
@@ -138,69 +136,93 @@ func (b *Builder) rememberTopology(obs temporalx.Observation) {
 
 // recordTicks folds the query result in. The tick list only ever moves forward,
 // so a failed read leaves the previously recorded past in place.
-func (b *Builder) recordTicks(now time.Time, reading temporalx.QueryReading) {
+func (b *Builder) recordTicks(reading temporalx.QueryReading) {
 	if reading.Err != nil {
 		return
-	}
-	if reading.State.Tick > b.tick {
-		b.lastTickAt = now
-		b.lastCluster = newestTickCluster(reading.State)
 	}
 	b.tick = reading.State.Tick
 	b.ticks = reading.State.Ticks
 }
 
-// recordSecond places the current second on the ribbon and fills every second
-// the loop skipped.
+// buildRibbon draws the window ending at now out of the ticks the execution
+// retains.
 //
-// The ribbon is what this instance watched happen, second by second, on its own
-// clock: a tick counts for the second the frontend saw the counter advance. A
-// second the loop skipped had no watcher, so it is filled as unobserved rather
-// than inferred from the tick times the execution carries.
-func (b *Builder) recordSecond(now time.Time, observed bool) {
-	switch {
-	case len(b.ribbon) == 0:
-		b.ribbon = append(b.ribbon, b.slotAt(now, observed))
-
-	case now.After(b.ribbon[len(b.ribbon)-1].At):
-		start := b.ribbon[len(b.ribbon)-1].At.Add(time.Second)
-		// Only the window's worth of skipped seconds is worth drawing; the rest
-		// would be trimmed away on the next line anyway.
-		if earliest := now.Add(-RibbonWindow); start.Before(earliest) {
-			start = earliest
-		}
-		for at := start; at.Before(now); at = at.Add(time.Second) {
-			b.ribbon = append(b.ribbon, b.slotAt(at, false))
-		}
-		b.ribbon = append(b.ribbon, b.slotAt(now, observed))
-
-	default:
-		// A second cycle inside the same second refreshes that second rather
-		// than opening another slot. A reading already taken for it stands: the
-		// second was watched, whatever a later call inside it came back with.
-		last := len(b.ribbon) - 1
-		watched := observed || b.ribbon[last].State != RibbonUnknown
-		b.ribbon[last] = b.slotAt(now, watched)
+// The ribbon is derived for the same reason the gap figures beside it are: the
+// tick times are taken with the workflow's own clock and replay verbatim, so an
+// instance that started a second ago and one that has been polling for an hour
+// describe the same window. A strip accumulated from what a process happened to
+// watch would instead shrink to that process's uptime, and the two frontends
+// would show a viewer two different histories of one service.
+//
+// read is the current cycle's query answering. It settles the seconds past the
+// newest recorded tick and nothing else, since the answer carries the whole
+// retained history and therefore accounts for every second before it.
+func buildRibbon(now time.Time, ticks []heartbeat.Tick, read bool) []RibbonSlot {
+	recorded := timedTicks(ticks)
+	if len(recorded) == 0 {
+		// The execution accounts for no second at all, and this instance's own
+		// memory is not evidence, so the strip stays empty.
+		return nil
 	}
-	b.ribbon = trimRibbon(b.ribbon, now)
+
+	start := recorded[0].At.Truncate(time.Second)
+	if earliest := now.Add(-RibbonWindow); start.Before(earliest) {
+		start = earliest
+	}
+
+	slots := make([]RibbonSlot, 0, int(RibbonWindow/time.Second)+1)
+	next := 0
+	for at := start; !at.After(now); at = at.Add(time.Second) {
+		// The tick this second is measured against is the first one it has not
+		// already passed.
+		for next < len(recorded) && recorded[next].At.Truncate(time.Second).Before(at) {
+			next++
+		}
+		switch {
+		case next == len(recorded):
+			slots = append(slots, slotAfter(at, recorded[next-1], read))
+		case recorded[next].At.Truncate(time.Second).Equal(at):
+			slots = append(slots, RibbonSlot{At: at, Cluster: recorded[next].Cluster, State: RibbonTick})
+		default:
+			slots = append(slots, slotBetween(at, recorded[next-1], recorded[next]))
+		}
+	}
+	return slots
 }
 
-// slotAt draws one second, silent or not.
+// slotBetween draws a second the execution recorded a tick on either side of.
+// The interval decides, on the threshold the gap figures use, whether the
+// heartbeat was silent through that second or merely out of phase with it.
+func slotBetween(at time.Time, previous, next heartbeat.Tick) RibbonSlot {
+	if silent(next.At.Sub(previous.At)) {
+		return RibbonSlot{At: at, State: RibbonGap}
+	}
+	return RibbonSlot{At: at, Cluster: previous.Cluster, State: RibbonTick}
+}
+
+// slotAfter draws a second past the newest recorded tick.
 //
-// A second whose counter reading failed is unknown, not healthy: the frontend
-// holds no evidence either way, and a bar in the serving cluster's colour would
-// claim a second of service nobody watched. A second that was read keeps the
-// colour of the cluster that was serving, until the silence outlasts the
-// threshold and becomes a real stop.
-func (b *Builder) slotAt(at time.Time, observed bool) RibbonSlot {
+// A query that answered proves the heartbeat recorded nothing for that second,
+// so the silence is the service's and the threshold tells a stop from the
+// jitter between two one-second cadences. A query that did not answer proves
+// nothing either way, which is what unknown is for: a coloured bar there would
+// claim a second this instance never saw.
+func slotAfter(at time.Time, newest heartbeat.Tick, read bool) RibbonSlot {
 	switch {
-	case !observed:
+	case !read:
 		return RibbonSlot{At: at, State: RibbonUnknown}
-	case b.lastTickAt.IsZero() || at.Sub(b.lastTickAt) > gapThreshold:
+	case silent(at.Sub(newest.At)):
 		return RibbonSlot{At: at, State: RibbonGap}
 	default:
-		return RibbonSlot{At: at, Cluster: b.lastCluster, State: RibbonTick}
+		return RibbonSlot{At: at, Cluster: newest.Cluster, State: RibbonTick}
 	}
+}
+
+// silent reports a stretch without a tick as an interruption of service. The
+// ribbon and the gap figures share it, so a second drawn as a gap is a second
+// the headline above it counts.
+func silent(interval time.Duration) bool {
+	return interval > gapThreshold
 }
 
 // gapAnalysis measures the interruptions from the intervals between the ticks
@@ -211,13 +233,9 @@ func (b *Builder) slotAt(at time.Time, observed bool) RibbonSlot {
 // accumulated in the process would instead report that process's uptime, and
 // the two instances would show a viewer two different numbers for one service.
 func gapAnalysis(ticks []heartbeat.Tick) (gaps int, longest time.Duration) {
-	for i := 1; i < len(ticks); i++ {
-		previous, current := ticks[i-1].At, ticks[i].At
-		// An interval needs both of its ends to be a measurement.
-		if previous.IsZero() || current.IsZero() {
-			continue
-		}
-		if interval := current.Sub(previous); interval > gapThreshold {
+	recorded := timedTicks(ticks)
+	for i := 1; i < len(recorded); i++ {
+		if interval := recorded[i].At.Sub(recorded[i-1].At); silent(interval) {
 			gaps++
 			longest = max(longest, interval)
 		}
@@ -225,9 +243,43 @@ func gapAnalysis(ticks []heartbeat.Tick) (gaps int, longest time.Duration) {
 	return gaps, longest
 }
 
+// timedTicks keeps the ticks that carry a time. A tick without one places
+// nothing on the ribbon and bounds no interval.
+func timedTicks(ticks []heartbeat.Tick) []heartbeat.Tick {
+	timed := make([]heartbeat.Tick, 0, len(ticks))
+	for _, tick := range ticks {
+		if !tick.At.IsZero() {
+			timed = append(timed, tick)
+		}
+	}
+	return timed
+}
+
+// executionHealth reports what the cluster said about the heartbeat execution
+// itself.
+//
+// A read that did not come back leaves every field unknown rather than false:
+// claiming the workflow is stuck when nobody could ask is the same fabrication
+// as a card naming an outcome it never measured.
+func executionHealth(obs temporalx.Observation) Execution {
+	if obs.ExecutionErr != nil {
+		return Execution{}
+	}
+	attempt := obs.Execution.PendingTaskAttempt
+	return Execution{
+		Known:   true,
+		Running: obs.Execution.Running,
+		// A workflow task past its first attempt is one the execution keeps
+		// failing to complete, so it records no further tick and answers no
+		// further query.
+		Advancing:           obs.Execution.Running && attempt <= 1,
+		WorkflowTaskAttempt: attempt,
+	}
+}
+
 // rememberFailovers resolves the namespace's failover history into the markers
 // the ribbon draws.
-func (b *Builder) rememberFailovers(obs temporalx.Observation) {
+func (b *Builder) rememberFailovers(obs temporalx.Observation, ribbon []RibbonSlot) {
 	if obs.NamespaceErr != nil {
 		return
 	}
@@ -238,7 +290,7 @@ func (b *Builder) rememberFailovers(obs temporalx.Observation) {
 		at := failover.At.UTC()
 		// The verdict sticks: once the frontend has seen service stop around a
 		// marker, scrolling that second out of the ribbon does not undo it.
-		if b.stoppedAround(at) {
+		if stoppedAround(ribbon, at) {
 			b.unplanned[failover.Version] = true
 		}
 		marks = append(marks, Mark{
@@ -254,8 +306,8 @@ func (b *Builder) rememberFailovers(obs temporalx.Observation) {
 // stoppedAround reports whether the ribbon shows service stopped around an
 // instant. No API says whether a promotion was planned, and a graceful handover
 // keeps the ticks flowing, so this is the only observable difference.
-func (b *Builder) stoppedAround(at time.Time) bool {
-	for _, slot := range b.ribbon {
+func stoppedAround(ribbon []RibbonSlot, at time.Time) bool {
+	for _, slot := range ribbon {
 		if slot.State == RibbonGap && within(slot.At, at, markWindow) {
 			return true
 		}
@@ -271,7 +323,7 @@ func within(a, b time.Time, tolerance time.Duration) bool {
 
 // localCard fills the card of the cluster this frontend is attached to. It is
 // the only card this process is entitled to fill.
-func (b *Builder) localCard(obs temporalx.Observation, now time.Time, active string) Cluster {
+func (b *Builder) localCard(obs temporalx.Observation, now time.Time, active string, ribbon []RibbonSlot) Cluster {
 	reachable := obs.NamespaceErr == nil
 	card := Cluster{
 		Name:         b.cluster,
@@ -280,7 +332,7 @@ func (b *Builder) localCard(obs temporalx.Observation, now time.Time, active str
 		ClientCall:   clientCallOf(obs.Query, active, b.cluster, reachable),
 		PollersKnown: obs.PollersErr == nil,
 		Pollers:      pollersOf(obs.Pollers, now),
-		TicksPerMin:  b.ticksPerMin(b.cluster, now),
+		TicksPerMin:  ticksPerMin(ribbon, b.cluster, now),
 	}
 	if reachable {
 		version := obs.Namespace.FailoverVersion
@@ -300,13 +352,13 @@ func (b *Builder) localCard(obs temporalx.Observation, now time.Time, active str
 
 // ticksPerMin counts the seconds of the last minute during which the given
 // cluster was serving the heartbeat.
-func (b *Builder) ticksPerMin(cluster string, now time.Time) int {
+func ticksPerMin(ribbon []RibbonSlot, cluster string, now time.Time) int {
 	if cluster == "" {
 		return 0
 	}
 	cutoff := now.Add(-time.Minute)
 	count := 0
-	for _, slot := range b.ribbon {
+	for _, slot := range ribbon {
 		if slot.State == RibbonTick && slot.Cluster == cluster && slot.At.After(cutoff) {
 			count++
 		}
@@ -417,24 +469,6 @@ func orderCards(cards ...Cluster) []Cluster {
 		}
 	})
 	return cards
-}
-
-// trimRibbon drops the seconds that fell out of the window. The copy keeps the
-// backing array from growing for the life of the process.
-func trimRibbon(ribbon []RibbonSlot, now time.Time) []RibbonSlot {
-	cutoff := now.Add(-RibbonWindow)
-	first := 0
-	for first < len(ribbon) && !ribbon[first].At.After(cutoff) {
-		first++
-	}
-	return slices.Clone(ribbon[first:])
-}
-
-func newestTickCluster(s heartbeat.State) string {
-	if len(s.Ticks) == 0 {
-		return ""
-	}
-	return s.Ticks[len(s.Ticks)-1].Cluster
 }
 
 // nonNil keeps an empty list rendering as [] rather than null, so the page can

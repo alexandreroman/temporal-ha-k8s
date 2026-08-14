@@ -7,9 +7,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/alexandreroman/temporal-ha-k8s/app/internal/heartbeat"
 	"github.com/alexandreroman/temporal-ha-k8s/app/internal/peer"
 	"github.com/alexandreroman/temporal-ha-k8s/app/internal/state"
 	"github.com/alexandreroman/temporal-ha-k8s/app/internal/temporalx"
+	"go.temporal.io/sdk/client"
 )
 
 const (
@@ -25,10 +27,12 @@ const (
 // frontend ties together the one cluster this instance reads, the peer it asks
 // about the other, and the snapshot both feed.
 type frontend struct {
-	cluster string
-	builder *state.Builder
-	reader  *temporalx.Reader
-	peer    *peer.Client
+	cluster   string
+	taskQueue string
+	builder   *state.Builder
+	client    client.Client
+	reader    *temporalx.Reader
+	peer      *peer.Client
 
 	clusterReads readLog
 	peerReads    readLog
@@ -95,13 +99,43 @@ func (f *frontend) observe(ctx context.Context) {
 	f.peerReads.record(peerErr)
 
 	f.builder.Update(observation, peerSnapshot)
+	f.ensureHeartbeat(ctx, observation)
+}
+
+// ensureHeartbeat starts the heartbeat whenever the cluster reports none
+// running.
+//
+// Both frontends issue the same request, and the conflict policy makes the one
+// that loses the race adopt the running execution, so neither has to know
+// whether the other got there first. Driving it from the observation is what
+// brings the heartbeat back after a human terminates it, which is the way out
+// of an execution that cannot process its workflow task.
+func (f *frontend) ensureHeartbeat(ctx context.Context, obs temporalx.Observation) {
+	// An unread execution is no evidence that none is running, and a write
+	// issued on that guess is exactly the claim this app does not make.
+	if obs.ExecutionErr != nil || obs.Execution.Running {
+		return
+	}
+
+	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+
+	_, err := f.client.ExecuteWorkflow(callCtx, heartbeat.StartOptions(f.taskQueue),
+		heartbeat.HeartbeatWorkflow, heartbeat.State{})
+	if err != nil {
+		// A start is only attempted after a cluster answered that nothing is
+		// running, so every failure of one is worth its own line.
+		slog.Warn("cannot start the heartbeat workflow", "error", err)
+		return
+	}
+	slog.Info("the heartbeat workflow is running", "workflow_id", heartbeat.WorkflowID)
 }
 
 // readErr summarises one cycle. Any read that failed leaves the snapshot
 // stating less than it did a second ago, which is what the log has to carry.
 func readErr(obs temporalx.Observation) error {
 	return errors.Join(obs.InfoErr, obs.NamespaceErr, obs.ClustersErr, obs.PollersErr,
-		obs.HistoryErr, obs.Query.Err)
+		obs.HistoryErr, obs.ExecutionErr, obs.Query.Err)
 }
 
 // serveTraffic answers the health probe from the snapshot the poll loop already

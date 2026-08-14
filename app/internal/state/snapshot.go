@@ -37,9 +37,9 @@ const (
 )
 
 // RibbonWindow is how much of the recent past the ribbon holds, one slot per
-// second. It is the span the execution retains ticks for, because the gap
-// figures shown beside the ribbon are derived from those ticks: a second the
-// ribbon still draws has to be a second they still cover.
+// second. It is the span the execution retains ticks for, because both the
+// ribbon and the gap figures shown beside it are drawn from those ticks: a
+// second the ribbon still draws has to be a second they still cover.
 const RibbonWindow = heartbeat.RetainedWindow
 
 // Snapshot is the whole state of the demo as one frontend sees it. It is the
@@ -63,10 +63,38 @@ type Snapshot struct {
 
 	Failovers int `json:"failovers"`
 
+	// Execution is the heartbeat's own health, which every other reading on
+	// this page would otherwise render as an unreachable cluster: an execution
+	// that cannot complete its workflow task stops the counter and leaves the
+	// query unanswered, exactly as a cluster that is gone does.
+	Execution Execution `json:"execution"`
+
 	Ribbon   []RibbonSlot     `json:"ribbon"`
 	Ticks    []heartbeat.Tick `json:"ticks"`
 	Marks    []Mark           `json:"marks"`
 	Clusters []Cluster        `json:"clusters"`
+}
+
+// Execution is what the cluster reports about the heartbeat execution itself,
+// as opposed to what the execution reports about the service.
+type Execution struct {
+	// Known separates an execution nobody could read from one that answered:
+	// nothing below is a claim unless the read came back.
+	Known bool `json:"known"`
+
+	// Running reports an open execution under the heartbeat's workflow ID.
+	Running bool `json:"running"`
+
+	// Advancing is false while the workflow task is being retried. The
+	// execution cannot process that task, so it records no further tick — a
+	// condition only a human clears, by terminating the execution so a fresh
+	// one starts.
+	Advancing bool `json:"advancing"`
+
+	// WorkflowTaskAttempt is the attempt number of the workflow task waiting to
+	// be completed. It is zero when none is pending, and zero on an unread
+	// execution, which Known is there to tell apart.
+	WorkflowTaskAttempt int32 `json:"workflowTaskAttempt"`
 }
 
 // RibbonSlot is one second of the recent past, coloured by the cluster that

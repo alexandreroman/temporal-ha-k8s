@@ -49,6 +49,20 @@ counter in workflow state read back through `QueryWorkflow`,
 which Temporal forwards. Both frontends start it with
 `WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING`.
 
+The frontends start the heartbeat from their poll cycle
+whenever the cluster reports none running, so an execution that
+ends is picked up again without restarting anything.
+
+`DescribeWorkflowExecution` supplies the execution's own
+health: a `pending_workflow_task.attempt` above 1 means the
+execution cannot process its workflow task and is therefore not
+advancing, which the page states separately from a cluster
+failure. An execution whose history the current code cannot
+replay presents exactly that way, and `task demo-reset`
+terminates it so a fresh one starts. The app never terminates
+anything itself — destroying a durable execution is a
+deliberate act.
+
 Fonts and the Temporal lockup are vendored under
 `app/web/`, so the page renders without reaching any host.
 

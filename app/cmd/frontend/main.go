@@ -16,23 +16,13 @@ import (
 	"time"
 
 	"github.com/alexandreroman/temporal-ha-k8s/app/internal/config"
-	"github.com/alexandreroman/temporal-ha-k8s/app/internal/heartbeat"
 	"github.com/alexandreroman/temporal-ha-k8s/app/internal/peer"
 	"github.com/alexandreroman/temporal-ha-k8s/app/internal/state"
 	"github.com/alexandreroman/temporal-ha-k8s/app/internal/temporalx"
 	"github.com/alexandreroman/temporal-ha-k8s/app/internal/web"
-	"go.temporal.io/sdk/client"
 )
 
-const (
-	// startTimeout and startRetryInterval govern the boot-time attempt to start
-	// the heartbeat. The cluster may well be down when the container starts, so
-	// the attempt repeats instead of failing the process.
-	startTimeout       = 5 * time.Second
-	startRetryInterval = 2 * time.Second
-
-	shutdownTimeout = 5 * time.Second
-)
+const shutdownTimeout = 5 * time.Second
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
@@ -59,14 +49,18 @@ func run() error {
 
 	f := &frontend{
 		cluster:      cfg.ClusterName,
+		taskQueue:    cfg.TaskQueue,
 		builder:      state.NewBuilder(cfg.InstanceName, cfg.ClusterName, cfg.Namespace),
+		client:       temporalClient,
 		reader:       temporalx.NewReader(temporalClient, cfg.Namespace, cfg.TaskQueue),
 		peer:         peer.New(cfg.PeerURL),
 		clusterReads: readLog{subject: "the cluster read"},
 		peerReads:    readLog{subject: "the peer read"},
 	}
 
-	go startHeartbeat(ctx, temporalClient, cfg.TaskQueue)
+	// The poll loop owns the heartbeat: it starts one as soon as the cluster
+	// reports none running, so a frontend booted against a cluster that is down
+	// keeps serving its page and starts the execution once the cluster answers.
 	go f.poll(ctx)
 
 	handler, err := web.NewServer(f.builder.Latest, f.serveTraffic)
@@ -74,30 +68,6 @@ func run() error {
 		return err
 	}
 	return serve(ctx, cfg.ListenAddr, handler)
-}
-
-// startHeartbeat keeps trying until the local cluster accepts the execution.
-// Both frontends issue this same request; the conflict policy makes the one
-// that loses the race adopt the running execution.
-func startHeartbeat(ctx context.Context, c client.Client, taskQueue string) {
-	for {
-		callCtx, cancel := context.WithTimeout(ctx, startTimeout)
-		_, err := c.ExecuteWorkflow(callCtx, heartbeat.StartOptions(taskQueue),
-			heartbeat.HeartbeatWorkflow, heartbeat.State{})
-		cancel()
-
-		if err == nil {
-			slog.Info("the heartbeat workflow is running", "workflow_id", heartbeat.WorkflowID)
-			return
-		}
-		slog.Warn("cannot start the heartbeat workflow", "error", err)
-
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(startRetryInterval):
-		}
-	}
 }
 
 func serve(ctx context.Context, addr string, handler http.Handler) error {

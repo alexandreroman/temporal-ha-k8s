@@ -115,6 +115,14 @@ includes:
     vars:
       PROVIDER: "{{.PROVIDER}}"
       XDC_NETWORK: "{{.XDC_NETWORK}}"
+      # The namespace the app observes, and the two host-side
+      # endpoints its own containers reach over the shared
+      # network: `demo-reset` acts on the execution rather than
+      # on the stack, so it addresses Temporal like the tasks
+      # above it.
+      NAMESPACE: "{{.NAMESPACE}}"
+      CLUSTER_A_ADDRESS: "{{.CLUSTER_A_ADDRESS}}"
+      CLUSTER_B_ADDRESS: "{{.CLUSTER_B_ADDRESS}}"
 
 tasks:
   default:

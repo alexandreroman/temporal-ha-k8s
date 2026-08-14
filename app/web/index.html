@@ -104,7 +104,15 @@
   <div class="grid grid-cols-[repeat(auto-fit,minmax(300px,1fr))] gap-gutter" id="clusters"></div>
 
   <section class="rounded-panel border border-line bg-surface p-pad">
-    <span class="eyebrow">One durable execution · heartbeat</span>
+    <div class="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1.5">
+      <span class="eyebrow">One durable execution · heartbeat</span>
+      <!-- The execution's own health. A workflow task it cannot process stops the
+           counter and leaves the query unanswered, which is what an unreachable
+           cluster looks like too — so the screen has to name which one it is. -->
+      <span class="eyebrow" id="execution-state">Health unknown</span>
+    </div>
+    <div class="mt-3 hidden rounded-lg border border-line bg-raised p-3.5 text-[12.5px] text-ink-2"
+         id="execution-note"></div>
     <div class="mt-3.5 flex flex-col-reverse font-mono text-[13px]" id="log"></div>
   </section>
 
@@ -186,7 +194,43 @@
     renderRibbon();
     renderTallies();
     renderClusters();
+    renderExecution();
     renderLog();
+  }
+
+  /* ---------- the execution's own health ---------- */
+
+  // Read from DescribeWorkflowExecution, and kept apart from the cluster cards on
+  // purpose: an execution retrying its workflow task stops the counter and stops
+  // answering queries, so without this line the screen would send the reader
+  // looking at replication for something the workflow is doing.
+  //
+  // What the API reports is the retry itself. It does not say what the task
+  // failed on, so neither does the page.
+  function renderExecution() {
+    const execution = snapshot.execution ?? {};
+    let line = "Advancing";
+    let note = "";
+    let stuck = false;
+
+    if (!execution.known) {
+      // Nobody could ask, so nothing is claimed either way.
+      line = "Health unknown · the execution was not read";
+    } else if (!execution.running) {
+      line = "No execution running";
+      note = "No execution is open under workflow ID heartbeat. The frontends start one on their next cycle.";
+    } else if (!execution.advancing) {
+      stuck = true;
+      line = `Workflow task retrying · attempt ${execution.workflowTaskAttempt}`;
+      note = "The execution cannot process its workflow task, so it is not advancing and answers no query. " +
+        "This is the execution, not the cluster. Run `task demo-reset` to terminate it, and the frontends " +
+        "start a fresh one on their next cycle.";
+    }
+
+    $("execution-state").className = stuck ? "eyebrow text-fail" : "eyebrow";
+    $("execution-state").textContent = line;
+    $("execution-note").textContent = note;
+    $("execution-note").classList.toggle("hidden", note === "");
   }
 
   /* ---------- the served line ---------- */

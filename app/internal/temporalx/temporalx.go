@@ -52,6 +52,24 @@ type Poller struct {
 	LastSeen time.Time
 }
 
+// ExecutionState is what a cluster reports about the heartbeat execution
+// itself, as opposed to what the execution reports about the service.
+//
+// A workflow task the execution cannot complete is the one failure that looks
+// like a dead cluster from the outside: the workflow stops advancing and stops
+// answering queries while every other read still comes back.
+type ExecutionState struct {
+	// Running reports an open execution under the heartbeat's workflow ID. A
+	// cluster holding none answers the question asked of it, so that answer is
+	// a reading rather than a failed read.
+	Running bool
+
+	// PendingTaskAttempt is the attempt number of the workflow task waiting to
+	// be completed, and zero when none is pending. Above one, the task keeps
+	// failing and being retried.
+	PendingTaskAttempt int32
+}
+
 // HistoryTail is the newest event of the heartbeat's history on this cluster.
 // Its age is how fresh the cluster's copy of the execution is, measured the way
 // any observer would measure it — no API reports a replication lag.

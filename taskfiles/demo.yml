@@ -71,6 +71,40 @@ tasks:
         {{.COMPOSE}} down --remove-orphans
         || echo "[demo-down-best-effort] the demo app did not stop; the network may still be in use" >&2
 
+  demo-reset:
+    desc: Terminate the heartbeat workflow so the frontends start a fresh execution
+    silent: true
+    cmds:
+      # The way out of an execution that cannot process its
+      # workflow task: it stops advancing and stops answering
+      # queries, and only a new execution runs the code the
+      # workers hold. The page reports that condition and a human
+      # runs this task — destroying a durable execution is
+      # deliberate, so the app never does it to itself.
+      #
+      # `heartbeat` is the workflow ID the frontends start, fixed
+      # in app/internal/heartbeat so both address the same
+      # execution.
+      #
+      # Terminate is one of the APIs Temporal forwards to the
+      # active cluster, so whichever side answers carries the
+      # call. Trying them in turn is therefore enough, the
+      # unplanned case included, where the other side is down.
+      - |
+        for address in {{.CLUSTER_A_ADDRESS}} {{.CLUSTER_B_ADDRESS}}; do
+          if output=$(temporal workflow terminate \
+            --address "$address" \
+            --namespace {{.NAMESPACE}} \
+            --workflow-id heartbeat \
+            --reason "demo-reset" 2>&1); then
+            echo "[demo-reset] $address terminated heartbeat; the frontends start a fresh execution"
+            exit 0
+          fi
+          echo "[demo-reset] $address did not terminate it: $output"
+        done
+        echo "[demo-reset] neither cluster terminated the heartbeat workflow" >&2
+        exit 1
+
   demo-logs:
     desc: Follow the logs of the demo app
     cmds:
