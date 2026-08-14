@@ -36,4 +36,5 @@
 - [GitOps deployment, no application code](references/project_scope.md) — Flux CD reconciles four layers from an OCI artifact; no workflow code
 - [OCI config artifact](references/project_oci_artifact.md) — public GHCR tag `stable`, or a local registry on the XDC network for dev
 - [Operations outside GitOps](references/project_gitops_boundary.md) — peering, namespace creation and failover stay imperative in Task
+- [Workers bind to one cluster, clients do not](references/project_worker_cluster_binding.md) — task-queue polls are never forwarded
 - [Dependency versions are bumped by hand](references/project_no_dependency_bot.md) — no update bot; ask before adding one

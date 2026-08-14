@@ -141,10 +141,15 @@ spec:
               rpcAddress: temporal-frontend.temporal.svc.cluster.local:7233
               httpAddress: temporal-frontend.temporal.svc.cluster.local:7243
 
-        # A standby cluster forwards write APIs to whichever cluster is
-        # currently active, so a worker or CLI left pointing at the passive
-        # side keeps working rather than failing. This is what makes a
-        # failover transparent to clients that do not switch address.
+        # A standby cluster forwards the state-effecting client APIs —
+        # start, signal, update, cancel, terminate, query — to whichever
+        # cluster is active, so a CLI or client left pointing at the passive
+        # side keeps working rather than failing.
+        #
+        # Task-queue polls are not on that list, and deliberately so: a
+        # worker is only ever handed tasks by the cluster it is connected
+        # to. Failover is transparent to clients, never to workers, which
+        # is why one worker runs against each side.
         dcRedirectionPolicy:
           policy: selected-apis-forwarding
 

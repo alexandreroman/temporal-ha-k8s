@@ -546,16 +546,37 @@ tasks:
         --namespace {{.NAMESPACE}}
 
   info:
-    desc: Print the endpoints of both clusters
+    desc: Print the endpoints of both clusters and which one is active
     silent: true
     cmds:
       - |
+        # Which side is active is runtime state, so it is read from
+        # whichever cluster answers rather than assumed from the
+        # configuration. It belongs in this output because a worker has to
+        # poll the active cluster: `selected-apis-forwarding` forwards the
+        # client APIs to it but never a task-queue poll, so a worker left
+        # on the passive side long-polls forever without being handed a
+        # task, and looks healthy doing it.
+        #
+        # A cluster that does not answer is not an error here: printing
+        # the endpoints is what this task is for, and it has to work
+        # before `task up` has ever run.
+        active="unknown: no cluster answered"
+        for address in {{.CLUSTER_A_ADDRESS}} {{.CLUSTER_B_ADDRESS}}; do
+          if state=$(temporal operator namespace describe \
+            --address "$address" \
+            --namespace {{.NAMESPACE}} 2>/dev/null); then
+            active=$(echo "$state" | awk '/ActiveClusterName/ {print $NF; exit}')
+            break
+          fi
+        done
         cat <<EOF
         cluster-a  UI   http://localhost:8080
                    gRPC {{.CLUSTER_A_ADDRESS}}
         cluster-b  UI   http://localhost:8081
                    gRPC {{.CLUSTER_B_ADDRESS}}
         namespace  {{.NAMESPACE}} (global)
+        active     $active
         EOF
 
   net-delete:

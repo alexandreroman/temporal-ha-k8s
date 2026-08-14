@@ -102,7 +102,9 @@ task info
 | `cluster-b` | <http://localhost:8081> | `127.0.0.1:7234` |
 
 `cluster-a` owns the standard port 7233, so a client with no
-explicit address talks to it by default.
+explicit address talks to it by default. `task info` also
+reports which cluster currently holds the namespace, read
+from whichever side answers.
 
 Tear everything down, including the shared network:
 
@@ -155,6 +157,15 @@ both clusters converge on the new active side. Because
 `dcRedirectionPolicy` is set to `selected-apis-forwarding`, a
 client left pointing at the standby cluster keeps working —
 its write calls are forwarded to whichever cluster is active.
+
+Workers are the exception, and it matters as soon as one is
+involved. Only the state-effecting client APIs are forwarded
+— start, signal, update, cancel, terminate, query — never a
+task-queue poll. A worker is therefore handed tasks solely by
+the cluster it is connected to, and one left on the standby
+side long-polls indefinitely: no error, no work, and every
+appearance of being healthy. Run one worker against each
+cluster, and let `task info` say which side is live.
 
 The same command covers the unplanned case — the active
 cluster is genuinely down and the passive has to take over.
@@ -251,7 +262,7 @@ configuration instead of a value discovered at deploy time.
 
 ```mermaid
 graph LR
-    CLI["Temporal CLI<br/>workers"]
+    CLI["Temporal CLI<br/>clients"]
 
     subgraph SA["Kind: temporal-a"]
         TA["Temporal<br/>cluster-a"]
