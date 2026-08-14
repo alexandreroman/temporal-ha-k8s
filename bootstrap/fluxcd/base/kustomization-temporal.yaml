@@ -1,0 +1,38 @@
+# Third layer: the Temporal server, on a database the
+# `infra` layer has already brought up.
+#
+# `wait: true` so `routing` below binds its routes to
+# Services that already exist.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: temporal
+  namespace: flux-system
+spec:
+  interval: 10m
+  dependsOn:
+    - name: infra
+  sourceRef:
+    kind: OCIRepository
+    name: temporal-ha
+  path: ./temporal
+  prune: true
+  wait: true
+  # Generous because `wait: true` here blocks on a
+  # HelmRelease whose first install pulls several Temporal
+  # images and then runs the schema job against PostgreSQL,
+  # in series.
+  timeout: 20m
+  # cluster_name and initial_failover_version, the only two
+  # values that may differ across the XDC group; see
+  # cluster-{a,b}/cluster-config.yaml.
+  #
+  # Flux 2.9 substitutes in **strict mode**: a `${...}` with
+  # no matching key fails the whole layer instead of
+  # expanding to an empty string. So any literal `${...}`
+  # that has to survive substitution and reach a downstream
+  # consumer must be written `$${...}`.
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-config

@@ -18,9 +18,13 @@ committing to a topology.
   own PostgreSQL. Nothing is shared at the storage layer.
 - **Real namespace failover** — promote either side with a
   single command and observe the effect from both.
-- **Shared configuration by construction** — one set of
-  Helm values and one set of manifests drive both clusters;
-  only a cluster's own identity differs.
+- **Shared configuration by construction** — both clusters
+  pull the same OCI config artifact, so it is byte-identical
+  on the two sides; only a cluster's own identity differs,
+  and it fits in two ConfigMap keys.
+- **Each cluster deploys itself** — Flux CD runs in both
+  clusters and reconciles them from that artifact, ordering
+  the layers by declared dependency.
 - **No application code required** — replication is
   demonstrated with the Temporal CLI alone, with no worker
   to write or deploy.
@@ -58,9 +62,11 @@ Temporal Cloud's HA Namespaces. Four properties matter here:
   [Podman](https://podman.io/) (auto-detected)
 - [Kind](https://kind.sigs.k8s.io/)
 - [kubectl](https://kubernetes.io/docs/tasks/tools/)
-- [Helm](https://helm.sh/)
 - [Temporal CLI](https://docs.temporal.io/cli)
 - [Task](https://taskfile.dev/)
+- [Flux CLI](https://fluxcd.io/flux/installation/) — only to
+  publish a config artifact from a local checkout, see
+  [Deploying your own changes](#deploying-your-own-changes)
 
 ## Getting Started
 
@@ -71,10 +77,24 @@ replicated namespace:
 task up
 ```
 
-The command creates each Kind cluster, installs the Gateway
-API CRDs, CloudNativePG, Traefik and Temporal, registers each
-cluster as the other's replication peer, then creates the
+The command creates each Kind cluster, installs Flux CD and
+points it at the published config artifact. Flux then
+reconciles four layers in order — the Gateway API CRDs,
+CloudNativePG and Traefik, Temporal and its database, then
+the routes. Once both sides are healthy, Task registers each
+cluster as the other's replication peer and creates the
 global `demo` namespace with `cluster-a` active.
+
+Peering and namespace operations sit outside Flux on purpose:
+they act across both clusters, and a failover is a deliberate
+divergence from the declared state that a reconciler would
+undo.
+
+> [!NOTE]
+> `task up` pulls a published artifact, so it needs the GHCR
+> package to be public. To run the stack from a local
+> checkout instead, use `task up-dev` — see [Deploying your
+> own changes](#deploying-your-own-changes).
 
 Print the endpoints at any time:
 
@@ -169,15 +189,49 @@ task clusters       # show the peers each side knows about
 task a:create       # build just cluster-a
 task a:delete       # delete just cluster-a
 task lint           # yamllint over every YAML file
-task a:render       # render cluster-a's charts without installing
+```
+
+### Deploying your own changes
+
+`task up` pulls the config artifact published to
+`ghcr.io/alexandreroman/temporal-ha-k8s`, so a local edit
+under `deploy/` has no effect on it. To run the stack from
+your own checkout instead, use the dev loop, which publishes
+the artifact to a registry on the clusters' own network:
+
+```sh
+task up-dev
+```
+
+Edit anything under `deploy/`, then push it and make both
+clusters pull it immediately:
+
+```sh
+task dev-sync
+```
+
+This is the one mode that requires the
+[Flux CLI](https://fluxcd.io/flux/installation/): building an
+OCI artifact is a build operation. Nothing on the cluster
+side of `task up` uses it — the controllers are installed
+with `kubectl apply` and configured with
+`kubectl apply -k`.
+
+Watch a reconciliation land:
+
+```sh
+kubectl get kustomizations -A --context kind-temporal-a
 ```
 
 ## Configuration
 
-Values that must be identical on both clusters live in
-`helm/temporal/values.yaml`. Only a cluster's own identity
-lives in its per-cluster file. Some of these are correctness
-constraints rather than preferences:
+Values that must be identical on both clusters live in the
+config artifact under `deploy/`, which both sides pull. A
+cluster's own identity comes from the `cluster-config`
+ConfigMap in `bootstrap/fluxcd/cluster-a/` and
+`bootstrap/fluxcd/cluster-b/`, substituted into the Temporal
+values by Flux. Some of these are correctness constraints
+rather than preferences:
 
 | Setting                    | Scope       | Constraint                                            |
 | -------------------------- | ----------- | ----------------------------------------------------- |
@@ -228,25 +282,38 @@ uses a NodePort on the frontend service instead: a long-lived
 replication stream that never traverses the ingress cannot be
 interrupted by an ingress restart.
 
-Deployment is imperative — `helm upgrade --install` and
-`kubectl apply`, driven by Task. There is no GitOps controller
-in the cluster.
+Each cluster deploys itself. Flux CD reconciles the contents
+of `deploy/`, published as an OCI artifact, in four layers
+chained with `dependsOn` and gated on health:
 
-| Module                  | Description                                                               |
-| ----------------------- | ------------------------------------------------------------------------- |
-| `bootstrap/kind/`       | Kind topology, one file per cluster; they differ only in host ports       |
-| `helm/`                 | Chart values: shared, plus per-cluster Temporal identity                  |
-| `k8s/database.yaml`     | Namespace and PostgreSQL cluster, applied identically to both             |
-| `k8s/routing/`          | Gateway, routes and the replication NodePort, applied identically to both |
-| `taskfiles/cluster.yml` | The single deployment procedure, included once per cluster                |
+```text
+crds  →  infra  →  temporal  →  routing
+```
 
-No CRD is vendored in this repository. CloudNativePG and
-Traefik each ship their own with their chart, so a chart
-upgrade upgrades them too. The Gateway API is the exception
-with no chart at all — upstream publishes only
-`standard-install.yaml` — so it is applied straight from
-that pinned release asset, which is upstream's documented
-install path.
+That chain carries two ordering constraints. CloudNativePG's
+defaulting and validating webhooks have to be answering
+before its `Cluster` resource is applied, and every route has
+to bind to a service that exists. Task keeps what is not a
+Kubernetes resource: the Kind clusters, the shared network,
+the pinned node addresses, and the cross-cluster Temporal
+operations.
+
+| Module                  | Description                                                          |
+| ----------------------- | -------------------------------------------------------------------- |
+| `bootstrap/kind/`       | Kind topology, one file per cluster; they differ only in host ports   |
+| `bootstrap/fluxcd/`     | The artifact source and the four layer definitions, plus one overlay per cluster |
+| `deploy/`               | The config artifact: the four layers, byte-identical on both clusters |
+| `taskfiles/cluster.yml` | The single deployment procedure, included once per cluster            |
+
+No CRD is vendored in this repository. CloudNativePG ships
+its own as chart templates, so a chart upgrade upgrades them
+too. Traefik's HelmRelease skips the CRDs it bundles: the
+`traefik.io` ones go unused here, since routing goes through
+the Gateway API, and its copies of the Gateway API CRDs
+predate the pinned version. The Gateway API itself has no
+chart at all — upstream publishes only
+`standard-install.yaml` — so the `crds` layer references that
+pinned release asset directly as a Kustomize remote base.
 
 ## Contributing
 

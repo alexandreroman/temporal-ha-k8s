@@ -1,0 +1,6 @@
+# Traefik gets its own namespace: the Gateway lives here too, and both
+# outlive the temporal namespace they route into.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: traefik

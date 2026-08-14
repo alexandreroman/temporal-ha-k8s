@@ -7,30 +7,24 @@ version: "3"
 # supplied by the includer. Nothing cluster-specific belongs
 # here: if a value has to differ between the two sides, it is
 # passed in.
+#
+# Everything past `nodes-ready` is a single act: handing the
+# cluster to Flux CD. What gets deployed, and in which order,
+# is declared in bootstrap/fluxcd/ and in the OCI artifact
+# built from deploy/ — not here. Each chart version is pinned
+# on its HelmRelease under deploy/.
 
 vars:
-  # The Gateway API is the one component with no Helm chart:
-  # upstream publishes only standard-install.yaml and
-  # experimental-install.yaml as release assets, and the
-  # Traefik chart does not install these CRDs. So they are
-  # applied straight from the pinned release asset.
-  GATEWAY_API_VERSION: "v1.6.1"
-  GATEWAY_API_URL: >-
-    https://github.com/kubernetes-sigs/gateway-api/releases/download/{{.GATEWAY_API_VERSION}}/standard-install.yaml
+  FLUX_VERSION: "2.9.4"
 
-  # Chart versions are pinned here rather than in the values
-  # files, so a single grep shows everything this project
-  # deploys.
-  CNPG_CHART_REPO: https://cloudnative-pg.github.io/charts
-  CNPG_CHART_VERSION: "0.29.0"
-  TRAEFIK_CHART_REPO: https://traefik.github.io/charts
-  TRAEFIK_CHART_VERSION: "41.2.0"
-  TEMPORAL_CHART_REPO: https://go.temporal.io/helm-charts
-  TEMPORAL_CHART_VERSION: "1.6.0"
+  # Which bootstrap overlay this cluster gets. The -dev
+  # variants differ only in where the artifact is pulled
+  # from; see bootstrap/fluxcd/patches/ocirepository-dev.yaml.
+  FLUX_OVERLAY: '{{if eq .DEV "1"}}{{.CLUSTER}}-dev{{else}}{{.CLUSTER}}{{end}}'
 
 tasks:
   default:
-    desc: Create the cluster and deploy the whole stack
+    desc: Create the cluster and hand it over to Flux CD
     aliases: [create]
     cmds:
       - task: preflight
@@ -38,13 +32,9 @@ tasks:
       - task: kind-create
       - task: net-attach
       - task: nodes-ready
-      - task: crds
-      - task: cnpg
-      - task: database
-      - task: database-ready
-      - task: traefik
-      - task: temporal
-      - task: routing
+      - task: flux-install
+      - task: flux-bootstrap
+      - task: flux-ready
 
   preflight:
     desc: Verify required tools are installed
@@ -58,8 +48,6 @@ tasks:
         msg: "kind is not installed."
       - sh: command -v kubectl >/dev/null
         msg: "kubectl is not installed."
-      - sh: command -v helm >/dev/null
-        msg: "helm is not installed."
     cmds:
       - echo "[{{.CLUSTER}}] using container runtime {{.PROVIDER}}"
 
@@ -122,142 +110,62 @@ tasks:
         --timeout=180s
         --context kind-{{.KIND_CLUSTER}}
 
-  crds:
-    desc: Install the Gateway API CRDs
+  flux-install:
+    desc: Install the Flux CD controllers
     cmds:
-      # --server-side because these CRDs are far too large
-      # for the annotation a client-side apply would store;
-      # --force-conflicts so re-running adopts fields a
-      # previous apply owned.
-      #
-      # Nothing else is installed here: CloudNativePG and
-      # Traefik both ship their own CRDs with their chart.
-      - >-
-        kubectl apply --server-side --force-conflicts
-        --context kind-{{.KIND_CLUSTER}}
-        -f {{.GATEWAY_API_URL}}
-
-  database:
-    desc: Declare the namespace and the PostgreSQL cluster
-    cmds:
-      # Applied after the operator, so the Cluster goes
-      # through CNPG's defaulting and validating webhooks
-      # instead of being reconciled later without them.
+      # The release's install.yaml is a plain manifest, so
+      # `kubectl apply` is all it takes to install the
+      # controllers, and bringing a cluster up requires no
+      # flux CLI on the machine.
       - >-
         kubectl apply
         --context kind-{{.KIND_CLUSTER}}
-        -f {{.ROOT_DIR}}/k8s/database.yaml
-
-  cnpg:
-    desc: Install the CloudNativePG operator
-    cmds:
+        -f https://github.com/fluxcd/flux2/releases/download/v{{.FLUX_VERSION}}/install.yaml
+      # The bootstrap below creates OCIRepository and
+      # Kustomization objects, which are silently ignored
+      # until their controllers are up.
       - >-
-        helm upgrade --install cloudnative-pg cloudnative-pg
-        --repo {{.CNPG_CHART_REPO}}
-        --version {{.CNPG_CHART_VERSION}}
-        --kube-context kind-{{.KIND_CLUSTER}}
-        --namespace cloudnative-pg --create-namespace
-        --values {{.ROOT_DIR}}/helm/cloudnative-pg/values.yaml
-        --wait --timeout 5m
+        kubectl wait --for=condition=Available
+        deployments --all
+        --namespace flux-system
+        --timeout=180s
+        --context kind-{{.KIND_CLUSTER}}
 
-  database-ready:
-    desc: Wait for PostgreSQL to accept connections
+  flux-bootstrap:
+    desc: Point Flux CD at the artifact and at this cluster's identity
     cmds:
-      # Temporal's schema job fails outright against a database
-      # that is not up yet, so this gate is not optional.
+      # The one step that knows which cluster this is: it
+      # applies the artifact source, the four reconciliation
+      # layers and the cluster-config ConfigMap the temporal
+      # layer substitutes from. Everything downstream of it is
+      # the reconciler's business.
       - >-
-        kubectl wait cluster.postgresql.cnpg.io/temporal-postgresql
+        kubectl apply
+        --context kind-{{.KIND_CLUSTER}}
+        -k {{.ROOT_DIR}}/bootstrap/fluxcd/{{.FLUX_OVERLAY}}
+
+  flux-ready:
+    desc: Wait until Flux CD has reconciled the whole stack
+    cmds:
+      # Waiting on `routing` alone covers the whole chain: it
+      # is the tail of the dependsOn chain, and every layer
+      # sets `wait: true`, so it cannot be Ready before the
+      # CRDs, the operators, PostgreSQL and Temporal all are.
+      #
+      # 25m, rather than the sum of the layer timeouts: on a
+      # cold cluster this covers pulling a dozen images and
+      # running Temporal's schema job, and a wait that expires
+      # too early reads like a failed deploy on a stack that
+      # is merely still converging.
+      #
+      # A kubectl wait, so that operating these clusters needs
+      # nothing but kind and kubectl.
+      - >-
+        kubectl wait kustomization.kustomize.toolkit.fluxcd.io/routing
         --for=condition=Ready
-        --namespace temporal
-        --timeout=10m
+        --namespace flux-system
+        --timeout=25m
         --context kind-{{.KIND_CLUSTER}}
-
-  traefik:
-    desc: Install Traefik as the Gateway API implementation
-    cmds:
-      # --skip-crds because the chart bundles the traefik.io
-      # CRDs (IngressRoute, Middleware and friends), which this
-      # project never uses: it routes exclusively through the
-      # Gateway API.
-      - >-
-        helm upgrade --install traefik traefik
-        --repo {{.TRAEFIK_CHART_REPO}}
-        --version {{.TRAEFIK_CHART_VERSION}}
-        --kube-context kind-{{.KIND_CLUSTER}}
-        --namespace traefik --create-namespace
-        --skip-crds
-        --values {{.ROOT_DIR}}/helm/traefik/values.yaml
-        --wait --timeout 5m
-
-  temporal:
-    desc: Install the Temporal server
-    cmds:
-      # The two values files are the shared/per-cluster split:
-      # everything an XDC group must agree on comes from
-      # values.yaml, and only this cluster's identity comes
-      # from values-<cluster>.yaml.
-      #
-      # A first install pulls several Temporal images and runs
-      # the schema job in series, which routinely overruns the
-      # default 5m.
-      - >-
-        helm upgrade --install temporal temporal
-        --repo {{.TEMPORAL_CHART_REPO}}
-        --version {{.TEMPORAL_CHART_VERSION}}
-        --kube-context kind-{{.KIND_CLUSTER}}
-        --namespace temporal
-        --values {{.ROOT_DIR}}/helm/temporal/values.yaml
-        --values {{.ROOT_DIR}}/helm/temporal/values-{{.CLUSTER}}.yaml
-        --wait --timeout 15m
-
-  routing:
-    desc: Expose the Web UI and the frontend
-    cmds:
-      # Applied last so every route binds to a service that
-      # already exists, instead of relying on Traefik to
-      # re-resolve a dangling backend later.
-      #
-      # The very same manifests go to both clusters: neither
-      # route matches on a hostname, so there is nothing here
-      # for a cluster to override.
-      - >-
-        kubectl apply
-        --context kind-{{.KIND_CLUSTER}}
-        -f {{.ROOT_DIR}}/k8s/routing/
-
-  render:
-    desc: Render every chart this cluster deploys, without installing anything
-    cmds:
-      # A dry run of the three installs above, reusing their
-      # pinned versions and their values files so CI cannot
-      # validate a different set of charts than a deploy
-      # installs — the versions are single-sourced in this file.
-      #
-      # No --kube-context and no --wait: this has to pass on a
-      # machine with no cluster at all.
-      - >-
-        helm template cloudnative-pg cloudnative-pg
-        --repo {{.CNPG_CHART_REPO}}
-        --version {{.CNPG_CHART_VERSION}}
-        --namespace cloudnative-pg
-        --values {{.ROOT_DIR}}/helm/cloudnative-pg/values.yaml
-        >/dev/null
-      - >-
-        helm template traefik traefik
-        --repo {{.TRAEFIK_CHART_REPO}}
-        --version {{.TRAEFIK_CHART_VERSION}}
-        --namespace traefik
-        --skip-crds
-        --values {{.ROOT_DIR}}/helm/traefik/values.yaml
-        >/dev/null
-      - >-
-        helm template temporal temporal
-        --repo {{.TEMPORAL_CHART_REPO}}
-        --version {{.TEMPORAL_CHART_VERSION}}
-        --namespace temporal
-        --values {{.ROOT_DIR}}/helm/temporal/values.yaml
-        --values {{.ROOT_DIR}}/helm/temporal/values-{{.CLUSTER}}.yaml
-        >/dev/null
 
   delete:
     desc: Delete the kind cluster

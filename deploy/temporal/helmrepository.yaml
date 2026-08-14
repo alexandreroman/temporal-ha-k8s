@@ -1,0 +1,14 @@
+# Upstream Temporal chart repository. go.temporal.io/helm-charts is the
+# vanity URL Temporal publishes; it redirects to the actual chart index.
+#
+# Only the index is polled: the chart version is pinned in the HelmRelease
+# so both clusters always run the very same Temporal version, which an XDC
+# group depends on far more than a single cluster would.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: temporal
+  namespace: temporal
+spec:
+  url: https://go.temporal.io/helm-charts
+  interval: 1h

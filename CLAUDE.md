@@ -15,13 +15,17 @@ See [README.md](README.md) for full documentation.
 - **CloudNativePG** — one PostgreSQL instance per cluster;
   in XDC nothing is shared at the storage layer
 - **Traefik + Gateway API** — Web UI and client gRPC
-- **Helm + kubectl** — imperative deployment, no GitOps
+- **Flux CD** — GitOps; each cluster reconciles itself from
+  an OCI config artifact. The `flux` CLI only publishes the
+  artifact, it never touches a cluster
 - **Task** — task runner (`Taskfile.yml`)
 
 ## Build & run
 
 ```sh
 task up                      # both clusters, connected, namespace created
+task up-dev                  # same, from a local registry instead of GHCR
+task dev-sync                # re-push the artifact and nudge both clusters
 task status                  # replication state on both sides
 task failover TO=cluster-b   # promote cluster-b to active
 task down                    # tear everything down
@@ -31,14 +35,18 @@ task down                    # tear everything down
 
 - `bootstrap/kind/` — kind topology, one file per cluster
   (they differ only in host ports)
-- `helm/` — chart values; `temporal/values.yaml` is shared
-  by both clusters, `temporal/values-cluster-{a,b}.yaml`
-  carry only a cluster's own identity
-- `k8s/database.yaml` — namespace and CNPG cluster, applied
-  identically to both sides
-- `k8s/routing/` — Gateway, routes and the replication
-  NodePort, applied identically to both sides; no route
-  matches on a hostname
+- `bootstrap/fluxcd/` — applied with `kubectl apply -k`:
+  the `OCIRepository` and the four layer `Kustomization`s
+  in `base/`, and one overlay per cluster carrying the
+  `cluster-config` ConfigMap — the only per-cluster
+  configuration in the repo. The `*-dev` overlays repoint
+  the source at a local registry
+- `deploy/` — the content of the OCI artifact, identical on
+  both clusters. Four layers reconciled in order via
+  `dependsOn`: `crds` (Gateway API as a remote base),
+  `infra` (CloudNativePG and Traefik), `temporal` (CNPG
+  `Cluster` and the Temporal HelmRelease), `routing`
+  (Gateway, routes and the replication NodePort)
 - `taskfiles/cluster.yml` — the single deployment
   procedure, included twice with different vars
 
@@ -92,8 +100,17 @@ it is local and not shared with the team.
   preferences: `numHistoryShards` and
   `failoverVersionIncrement` must be identical on both
   clusters, while `initialFailoverVersion` must be unique
-  per cluster. Adding a Temporal value means deciding
-  whether it is shared or per-cluster.
-- The repo ships no application code and no GitOps
-  tooling, both deliberately. Do not add a worker or
-  reintroduce Flux without asking.
+  per cluster. The shared half is literal in `deploy/`,
+  which both clusters pull from the same artifact; the
+  unique half comes from the `cluster-config` ConfigMap
+  through Flux `postBuild` substitution. Adding a Temporal
+  value means deciding which of the two it is.
+- Flux substitutes in strict mode: an unresolved `${...}`
+  fails the whole layer, so a literal `${...}` bound for a
+  downstream tool must be written `$${...}`.
+- XDC peering, global-namespace creation and failover are
+  imperative operations in `Taskfile.yml`. They are
+  cross-cluster or act on runtime state, and declaring them
+  would have Flux reconcile a failover away.
+- The repo ships no application code, deliberately. Do not
+  add a worker without asking.

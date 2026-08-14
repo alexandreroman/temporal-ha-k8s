@@ -1,0 +1,10 @@
+# cluster-b wired to the local registry: the cluster-b
+# overlay with the artifact source overridden and nothing
+# else, so what the dev loop exercises is the configuration
+# that ships.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../cluster-b
+components:
+  - ../patches

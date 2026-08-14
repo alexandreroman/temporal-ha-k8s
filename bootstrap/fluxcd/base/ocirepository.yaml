@@ -1,0 +1,24 @@
+# Flux CD source: the OCI artifact carrying every
+# manifest this project deploys.
+#
+# Both clusters track the exact same artifact. What
+# differs between them is the cluster-config ConfigMap
+# the `temporal` layer substitutes from, which is why
+# there is no per-cluster copy of anything here.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: temporal-ha
+  namespace: flux-system
+spec:
+  interval: 5m
+  url: oci://ghcr.io/alexandreroman/temporal-ha-k8s
+  ref:
+    # A floating tag is enough, and rolling out a change
+    # needs no version bump here: source-controller
+    # re-resolves `stable` on every interval and compares
+    # the *digest* it points to, so republishing the
+    # tag is itself what triggers a reconciliation.
+    # Pinning a digest would mean editing this file on
+    # every publish.
+    tag: stable

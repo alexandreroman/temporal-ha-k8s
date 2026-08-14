@@ -1,9 +1,9 @@
 extends: default
 
 # Every YAML in this repo is hand-written, so nothing is
-# exempt from lint: the Gateway API CRDs are applied
-# straight from their upstream release asset rather than
-# vendored here.
+# exempt from lint: the Gateway API CRDs come from a pinned
+# remote Kustomize base, so no generated schema lands in the
+# tree.
 
 rules:
   line-length:

@@ -1,0 +1,9 @@
+# Listed in dependency order for the reader — kustomize-controller sorts
+# by kind on apply anyway, so the Namespace lands before the resources
+# that live in it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - helmrepository.yaml
+  - helmrelease.yaml

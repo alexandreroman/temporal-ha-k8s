@@ -5,7 +5,7 @@
 # the chart does not expose allowedRoutes.kinds in its
 # values, and the gRPC listener must reject HTTPRoute so a
 # stray HTTP route cannot capture Temporal's gRPC port.
-# The GatewayClass it binds to still comes from the chart.
+# The GatewayClass it binds to comes from the chart.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:

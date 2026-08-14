@@ -1,0 +1,10 @@
+# A Component, not a bare patch file, because Kustomize's
+# load restrictor refuses a patch read from outside the
+# overlay's own directory. Wrapping it here lets both dev
+# overlays include the *same* file — a duplicated patch is
+# exactly how the two clusters would end up pointing at
+# different registries.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - path: ocirepository-dev.yaml

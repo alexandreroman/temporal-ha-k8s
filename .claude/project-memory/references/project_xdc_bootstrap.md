@@ -51,8 +51,9 @@ constraint; the other two are convergence windows, which
 is why the deployment gates and retries rather than
 assuming ordering.
 
-**How to apply:** keep `masterClusterName` in the
-per-cluster values files. Do not remove the readiness gate
+**How to apply:** keep `masterClusterName` bound to the
+cluster's own name through the substituted `${cluster_name}`
+variable. Do not remove the readiness gate
 before `xdc-connect`, the retry around `namespace-create`,
 the peer-visibility wait that closes `namespace-create`, or
 the peer wait in `failover` — and do not replace any of them

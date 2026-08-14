@@ -1,0 +1,64 @@
+name: publish
+
+on:
+  push:
+    branches: [main]
+    # Only deploy/ ends up in the artifact, so nothing else can
+    # change what the clusters would pull — this workflow itself
+    # excepted.
+    paths:
+      - deploy/**
+      - .github/workflows/publish.yml
+  workflow_dispatch:
+
+# Nothing writes to the repository; pushing to GHCR is what
+# needs packages:write.
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      # The only step in this project that needs the flux CLI:
+      # building an OCI artifact is a build operation. Nothing
+      # on the cluster side of `task up` uses it.
+      - uses: fluxcd/flux2/action@v2.9.4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The commit SHA is the tag actually pushed, and it is
+      # immutable: every publish produces an artifact that can
+      # still be pulled once `stable` has moved on, which is
+      # what makes rolling back a matter of retagging.
+      #
+      # --source and --revision become OCI annotations, and are
+      # what `flux get sources oci` reports on a running
+      # cluster — without them there is no way back from a
+      # deployed digest to the commit that produced it.
+      - name: Push the deploy/ directory as an OCI artifact
+        run: >-
+          flux push artifact
+          oci://ghcr.io/${{ github.repository }}:${{ github.sha }}
+          --path=./deploy
+          --source=${{ github.repositoryUrl }}
+          --revision=${{ github.ref_name }}@sha1:${{ github.sha }}
+      # `stable` is only a moving pointer to one of those
+      # immutable tags, and it is what both clusters track:
+      # source-controller re-resolves it every 5m and notices
+      # the digest changed. So this line, not the push above, is
+      # what actually rolls a change out.
+      - name: Move the stable tag to the new artifact
+        run: >-
+          flux tag artifact
+          oci://ghcr.io/${{ github.repository }}:${{ github.sha }}
+          --tag stable
+      # One manual step this workflow cannot do for itself: the
+      # GHCR package is created private, and the clusters pull
+      # anonymously. It has to be made public by hand, once,
+      # in the package settings — until then a fresh clone can
+      # only bring the stack up with `task up-dev`.

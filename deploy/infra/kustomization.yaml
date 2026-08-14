@@ -1,0 +1,14 @@
+# Cluster infrastructure: the CloudNativePG operator and Traefik.
+#
+# Both are installed from their upstream chart and both are prerequisites
+# of the temporal layer — CNPG owns the Cluster CRD and the webhooks that
+# validate the PostgreSQL instance, Traefik owns the GatewayClass the
+# routing layer binds to.
+#
+# The two releases are independent of each other, so they live side by
+# side in a single layer and reconcile in parallel.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - cloudnative-pg
+  - traefik

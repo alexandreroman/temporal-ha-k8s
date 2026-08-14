@@ -11,43 +11,54 @@ type: project
 Configuration is shared by construction, and only a
 cluster's own identity is allowed to differ:
 
-- `helm/temporal/values.yaml` — everything the XDC group
-  must agree on: `numHistoryShards`,
+- **Everything under `deploy/`** is the OCI artifact, and
+  both clusters pull the same one. It is therefore
+  byte-identical on the two sides, which covers all the
+  values the XDC group must agree on: `numHistoryShards`,
   `failoverVersionIncrement`, `enableGlobalNamespace`, the
-  persistence layout, the dynamic config and the resource
-  requests.
-- `helm/temporal/values-cluster-{a,b}.yaml` — a cluster's
-  own identity only: `currentClusterName`,
-  `masterClusterName` and that cluster's single
-  `clusterInformation` entry. Helm deep-merges the two.
-- `helm/traefik/values.yaml`, `helm/cloudnative-pg/values.yaml`
-  — fully shared, no per-cluster variant.
-- `k8s/database.yaml` — applied identically to both sides.
-- `k8s/routing/` — applied identically to both sides. Both
-  routes match any authority, so the manifests carry nothing
-  cluster-specific and the project needs no Kustomize.
-- `taskfiles/cluster.yml` — one deployment procedure,
+  persistence layout, the dynamic config, the resource
+  requests, the CNPG `Cluster`, and the routing manifests.
+- **`bootstrap/fluxcd/cluster-{a,b}/cluster-config.yaml`**
+  is the only per-cluster configuration: a `cluster-config`
+  ConfigMap holding `cluster_name` and
+  `initial_failover_version`. The `temporal` Kustomization
+  reads it through `postBuild.substituteFrom`, which
+  substitutes `${cluster_name}` and
+  `${initial_failover_version}` into the HelmRelease
+  values — filling `currentClusterName`,
+  `masterClusterName` and the cluster's single
+  `clusterInformation` entry.
+- **`taskfiles/cluster.yml`** is one deployment procedure,
   included twice with different vars.
 
+Both routes match any authority, so the routing manifests
+carry nothing cluster-specific.
+
 **Why:** several of these values are not merely tidy to
-share, they are correctness constraints. `temporal
-operator cluster upsert` refuses a peer whose
-`numHistoryShards` differs, because replication streams
-are sharded on it. `failoverVersionIncrement` must be
-identical and strictly greater than every
-`initialFailoverVersion`, or failover-version arithmetic
-diverges and divergent histories can no longer be
-resolved deterministically. Conversely
+share, they are correctness constraints. `temporal operator
+cluster upsert` refuses a peer whose `numHistoryShards`
+differs, because replication streams are sharded on it.
+`failoverVersionIncrement` must be identical and strictly
+greater than every `initialFailoverVersion`, or
+failover-version arithmetic diverges and divergent histories
+can no longer be resolved deterministically. Conversely
 `initialFailoverVersion` must be **unique** per cluster
 (1 for cluster-a, 2 for cluster-b), since it is the stamp
 that attributes a conflicting history to a cluster, and
 `masterClusterName` must name the cluster itself — see
 [Temporal XDC bootstrap constraints](project_xdc_bootstrap.md).
+Because both clusters pull one artifact, the "must be
+identical" half of that list is a property of the deployment
+rather than something reviewers have to check.
 
-**How to apply:** before adding a Temporal value, decide
-which of the two files it belongs in. If in doubt it
-belongs in the shared one. Never duplicate a value into
-both per-cluster files — that is how the two sides drift
-apart silently. A routing manifest that has to differ
-between the clusters is a signal to question the
-requirement before reaching for an overlay mechanism.
+**How to apply:** a new Temporal value belongs in the
+artifact unless it is part of a cluster's identity, in which
+case it becomes a third ConfigMap key and a third
+substituted variable. Two variables is the whole per-cluster
+surface — adding a third is a decision, not a detail. Flux
+substitutes in **strict mode**: an unresolved `${...}` fails
+the entire `temporal` layer, so a literal `${...}` that must
+reach a downstream tool has to be written `$${...}`. A
+routing manifest that has to differ between the clusters is
+a signal to question the requirement before reaching for an
+overlay mechanism.

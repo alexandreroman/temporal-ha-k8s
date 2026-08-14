@@ -1,0 +1,7 @@
+# Holds the whole Temporal stack of one cluster, its PostgreSQL instance
+# included: the database is a private dependency of these servers, not a
+# shared service, so it has no namespace of its own.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: temporal

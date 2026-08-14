@@ -1,0 +1,11 @@
+# Everything the two clusters share: the artifact source
+# and the four reconciliation layers. A cluster overlay
+# adds nothing but its own cluster-config ConfigMap.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ocirepository.yaml
+  - kustomization-crds.yaml
+  - kustomization-infra.yaml
+  - kustomization-temporal.yaml
+  - kustomization-routing.yaml

@@ -12,7 +12,7 @@ vars:
   XDC_NETWORK: temporal-xdc
   XDC_SUBNET: 10.99.0.0/24
   # NodePort of the frontend service dedicated to replication
-  # (k8s/routing/service-frontend.yaml). Identical on
+  # (the frontend Service in deploy/routing/). Identical on
   # both clusters: they are distinct nodes.
   XDC_NODE_PORT: "30733"
   # Address each cluster's single node takes on that network.
@@ -27,6 +27,22 @@ vars:
   CLUSTER_A_KIND_NAME: temporal-a
   CLUSTER_B_KIND_NAME: temporal-b
 
+  # Local OCI registry for the dev loop, holding the artifact
+  # built from deploy/ before it is published to GHCR.
+  #
+  # It sits on the same shared network as the nodes, at a
+  # pinned address, because Flux's source-controller pulls the
+  # artifact from *inside* each cluster: a registry reachable
+  # only on the host would be invisible to it.
+  XDC_REGISTRY_NAME: temporal-xdc-registry
+  XDC_REGISTRY_IP: 10.99.0.5
+  # Host side only: the registry serves 5000 inside its
+  # container, and that is the port the clusters reach it on at
+  # XDC_REGISTRY_IP. The published port stays outside the range
+  # macOS services claim, since the AirPlay Receiver listens on
+  # *:5000 and would answer in the registry's place.
+  XDC_REGISTRY_HOST_PORT: "5001"
+
   # Host-side gRPC endpoints, published by the kind port
   # mappings. cluster-a owns the standard 7233 so an
   # unconfigured client talks to it by default.
@@ -36,6 +52,12 @@ vars:
   # The replicated namespace used to demonstrate failover.
   NAMESPACE: demo
   RETENTION: 24h
+
+  # Selects the Flux bootstrap overlay each cluster gets: "1"
+  # sources the artifact from the local registry, anything else
+  # from GHCR. Set by `task up-dev`, and overridable on the
+  # command line for a single task.
+  DEV: '{{.DEV | default "0"}}'
 
   # Auto-detect container runtime: prefer Docker, fall back to
   # Podman. Podman ships a `docker` CLI shim, so `docker info`
@@ -71,6 +93,7 @@ includes:
       PROVIDER: "{{.PROVIDER}}"
       XDC_NETWORK: "{{.XDC_NETWORK}}"
       XDC_SUBNET: "{{.XDC_SUBNET}}"
+      DEV: "{{.DEV}}"
   b:
     taskfile: ./taskfiles/cluster.yml
     vars:
@@ -81,6 +104,7 @@ includes:
       PROVIDER: "{{.PROVIDER}}"
       XDC_NETWORK: "{{.XDC_NETWORK}}"
       XDC_SUBNET: "{{.XDC_SUBNET}}"
+      DEV: "{{.DEV}}"
 
 tasks:
   default:
@@ -99,11 +123,130 @@ tasks:
       - task: namespace-create
       - task: info
 
+  up-dev:
+    desc: Bring both clusters up from a locally built artifact
+    cmds:
+      # The one mode that needs no artifact published to GHCR:
+      # the whole of deploy/ is pushed to a registry on the
+      # shared network and both clusters are pointed at it. The
+      # network has to exist before the registry can join it,
+      # hence borrowing cluster-a's idempotent net-ensure.
+      - task: a:net-ensure
+      - task: registry-up
+      - task: artifact-push
+      # A nested invocation, because variables set in an
+      # `includes` entry take precedence over the ones a task
+      # call passes: DEV has to be set for the whole run. Going
+      # through `up` also keeps the sequence single-sourced.
+      - DEV=1 task up
+
+  dev-sync:
+    desc: Re-push the dev artifact and make both clusters pull it at once
+    cmds:
+      - task: artifact-push
+      # The reconcile.fluxcd.io/requestedAt annotation asks
+      # source-controller to fetch immediately, which is all
+      # this loop needs from Flux and keeps the flux CLI out of
+      # the cluster-side workflow.
+      #
+      # Annotating the OCIRepository, not the Kustomizations:
+      # re-resolving the tag is what discovers the new digest,
+      # and every layer then follows on its own.
+      #
+      # --field-manager matches the one Flux itself uses, so
+      # this annotation does not fight the controller for
+      # ownership of the field on the next apply.
+      - >-
+        kubectl annotate --overwrite
+        --field-manager=flux-client-side-apply
+        --namespace flux-system
+        ocirepository/temporal-ha
+        reconcile.fluxcd.io/requestedAt="$(date +%s)"
+        --context kind-{{.CLUSTER_A_KIND_NAME}}
+      - >-
+        kubectl annotate --overwrite
+        --field-manager=flux-client-side-apply
+        --namespace flux-system
+        ocirepository/temporal-ha
+        reconcile.fluxcd.io/requestedAt="$(date +%s)"
+        --context kind-{{.CLUSTER_B_KIND_NAME}}
+
+  registry-up:
+    desc: Start the local OCI registry the dev loop pushes to
+    # Idempotent like every other step of `up-dev`: a registry
+    # left running from an earlier session is the desired end
+    # state.
+    status:
+      - "{{.PROVIDER}} container inspect {{.XDC_REGISTRY_NAME}} >/dev/null 2>&1"
+    cmds:
+      # Two addresses for one registry, on purpose: the host
+      # pushes to the port published on 127.0.0.1, while
+      # source-controller pulls from 10.99.0.5:5000 over the
+      # shared network. The repository path is identical
+      # either way, and an OCI manifest does not embed the
+      # registry host it was pushed to, so the two addresses
+      # never have to agree on a single name.
+      #
+      # Published on 127.0.0.1 rather than on every interface:
+      # an unauthenticated plain-HTTP registry has no business
+      # being reachable from the local network.
+      - >-
+        {{.PROVIDER}} run -d
+        --name {{.XDC_REGISTRY_NAME}}
+        --network {{.XDC_NETWORK}}
+        --ip {{.XDC_REGISTRY_IP}}
+        --publish 127.0.0.1:{{.XDC_REGISTRY_HOST_PORT}}:5000
+        registry:3.1.1
+
+  registry-down:
+    desc: Remove the local OCI registry
+    status:
+      - "! {{.PROVIDER}} container inspect {{.XDC_REGISTRY_NAME}} >/dev/null 2>&1"
+    cmds:
+      - "{{.PROVIDER}} rm -f {{.XDC_REGISTRY_NAME}}"
+
+  artifact-push:
+    desc: Push deploy/ to the local registry as an OCI artifact
+    preconditions:
+      # The one place the flux CLI is called for: building the
+      # artifact is a build step, not a cluster operation. The
+      # message spells that out, so that someone who only ever
+      # runs `task up` does not go and install it.
+      - sh: command -v flux >/dev/null
+        msg: >-
+          flux is not installed; it is only needed for the local
+          dev loop. `task up` consumes the artifact published to
+          GHCR and requires kind and kubectl only.
+    cmds:
+      # 127.0.0.1 rather than localhost, so the push targets the
+      # same address `registry-up` publishes on instead of
+      # depending on name resolution.
+      #
+      # --source and --revision end up as OCI annotations on the
+      # artifact, and are what `flux get sources oci` reports:
+      # they are what traces a deployed digest back to what
+      # produced it. A locally built artifact can come from a
+      # checkout with no remote configured and with a detached
+      # HEAD, and the flux CLI rejects an empty value, so both
+      # resolve to something meaningful in that case too: the
+      # working tree as a file:// URL, and the literal name
+      # `HEAD` for the branch.
+      - >-
+        flux push artifact
+        oci://127.0.0.1:{{.XDC_REGISTRY_HOST_PORT}}/temporal-ha-k8s:dev
+        --path ./deploy
+        --source "$(git config --get remote.origin.url || echo "file://$(git rev-parse --show-toplevel)")"
+        --revision "$(git rev-parse --abbrev-ref HEAD)@sha1:$(git rev-parse HEAD)"
+
   down:
-    desc: Delete both clusters and the shared network
+    desc: Delete both clusters, the local registry and the shared network
     cmds:
       - task: a:delete
       - task: b:delete
+      # Before net-delete: the registry holds an address on the
+      # shared network, and a network with a container still
+      # attached cannot be removed.
+      - task: registry-down
       - task: net-delete
 
   xdc-ready:
@@ -141,18 +284,24 @@ tasks:
 
   xdc-connect:
     desc: Register each cluster as the other's replication peer
+    # Peering is a cross-cluster operation: each call below
+    # configures one cluster with an address that belongs to
+    # the other one. No single cluster's desired state can
+    # express that, since neither reconciler sees both sides.
     cmds:
       # Peering at runtime, rather than in the server config,
       # is the supported path since Temporal 1.14 — hence the
-      # Helm values declaring only a cluster's own frontend.
+      # HelmRelease values declaring only a cluster's own
+      # frontend.
       #
       # --address is the cluster being configured, reached from
       # the host; --frontend-address is the peer as seen from
       # *inside* it, so a NodePort on the shared network.
       #
       # The call fails if the peer's numHistoryShards or
-      # failoverVersionIncrement differ, which is why those
-      # live in the shared values file.
+      # failoverVersionIncrement differ, which is why those are
+      # declared once in the shared HelmRelease and are never
+      # part of what cluster-config substitutes.
       #
       # --enable-replication is redundant today, since the
       # server still gates replication on the connection flag
@@ -190,10 +339,10 @@ tasks:
       # Retried because cluster-b is rejected as an invalid
       # cluster name until cluster-a's frontend has refreshed
       # its in-memory cluster metadata — a few seconds after
-      # `task xdc-connect`, see server.dynamicConfig in
-      # helm/temporal/values.yaml. `temporal operator cluster
-      # list` reads the database directly, so it cannot be used
-      # to probe that cache.
+      # `task xdc-connect`, see the server dynamic config in the
+      # Temporal HelmRelease under deploy/. `temporal operator
+      # cluster list` reads the database directly, so it cannot
+      # be used to probe that cache.
       - |
         for attempt in $(seq 1 30); do
           if output=$(temporal operator namespace create \
@@ -252,6 +401,11 @@ tasks:
 
   failover:
     desc: Promote a cluster to active, e.g. task failover TO=cluster-b
+    # A failover updates runtime namespace metadata, not
+    # configuration: which cluster is active is a property of
+    # the running system, and declaring it would have Flux
+    # reconcile the namespace straight back to the declared
+    # side.
     vars:
       TO: '{{.TO | default "cluster-b"}}'
       # Address the cluster being promoted, not a fixed one:

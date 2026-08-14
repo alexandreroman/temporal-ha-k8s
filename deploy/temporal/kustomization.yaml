@@ -1,0 +1,18 @@
+# The Temporal server and the PostgreSQL instance it persists to.
+#
+# This layer depends on the operators: its Flux Kustomization declares
+# `dependsOn: infra` with `wait: true`, so by the time these resources are
+# applied, CNPG's webhooks are answering and Traefik owns its GatewayClass.
+#
+# The PostgreSQL Cluster and the HelmRelease sit in the same layer on
+# purpose: the release's install remediation absorbs the few seconds during
+# which the database is not yet accepting connections. The rejected option
+# is a layer of its own for the database, because a whole extra
+# Kustomization to gate on one Ready condition costs more than a retry.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - helmrepository.yaml
+  - cluster-postgresql.yaml
+  - helmrelease.yaml

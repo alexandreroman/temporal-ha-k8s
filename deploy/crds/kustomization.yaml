@@ -1,0 +1,23 @@
+# Gateway API CRDs — the first layer, since everything routing-related
+# binds to these types.
+#
+# The Gateway API is the one component with no Helm chart: upstream
+# publishes only standard-install.yaml and experimental-install.yaml as
+# release assets, and the Traefik chart does not install them. So they
+# come straight from the pinned release asset below.
+#
+# A remote base keeps them un-vendored, in line with this project's CRD
+# policy, while the version stays pinned in the URL itself.
+#
+# Trade-off: kustomize-controller fetches this URL at build time, so this
+# layer needs egress and a GitHub outage stalls every layer that depends
+# on it. That is the accepted price for not vendoring a megabyte of
+# generated schemas nobody reads.
+#
+# These CRDs are far too large for the annotation a client-side apply
+# would store, and kustomize-controller applies server-side, which is what
+# they require.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.1/standard-install.yaml

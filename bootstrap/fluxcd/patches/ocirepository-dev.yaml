@@ -1,0 +1,32 @@
+# Overlay for the local dev loop: sources the artifact from
+# the registry `task registry-up` starts on the shared XDC
+# network.
+#
+# Shared by both dev overlays, since that one registry
+# serves both clusters.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: temporal-ha
+  namespace: flux-system
+spec:
+  # source-controller pulls the artifact itself, with its own
+  # HTTP client, so what matters is that the
+  # source-controller *pod* can reach this address — hence a
+  # pinned IP on the network the nodes are attached to, and
+  # not `localhost:5000`, which inside that pod is the pod
+  # itself. The rejected option is a node-level registry
+  # mirror, which does nothing here: this pull never goes
+  # through containerd.
+  url: oci://10.99.0.5:5000/temporal-ha-k8s
+  ref:
+    tag: dev
+  # The local registry speaks plain HTTP, so there is no TLS
+  # to verify. Acceptable here and nowhere else: the registry
+  # lives on a container network private to this machine.
+  insecure: true
+  # Short, because this is the edit-push-observe loop. `task
+  # dev-sync` does not rely on the interval — it asks for an
+  # immediate fetch — but a bare `task artifact-push` still
+  # lands within the minute.
+  interval: 1m

@@ -1,0 +1,26 @@
+# First layer: the CRDs every layer below declares custom
+# resources against — the Gateway API routes, the CNPG
+# Cluster, the HelmRelease type itself.
+#
+# `wait: true` so those layers only start once the API
+# server actually serves the types: a manifest applied
+# against an unregistered kind is rejected outright, not
+# queued.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: crds
+  namespace: flux-system
+spec:
+  # Long, because a CRD bundle only changes when the
+  # component shipping it is upgraded. Re-applying several
+  # megabytes of generated schemas every ten minutes buys
+  # nothing.
+  interval: 1h
+  sourceRef:
+    kind: OCIRepository
+    name: temporal-ha
+  path: ./crds
+  prune: true
+  wait: true
+  timeout: 5m

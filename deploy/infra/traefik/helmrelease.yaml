@@ -1,0 +1,81 @@
+# Traefik as the Gateway API implementation, identical on both clusters.
+#
+# The NodePorts are the same on each side; what differs is the host port
+# each kind config maps them to (8080/7233 for cluster-a, 8081/7234 for
+# cluster-b), so nothing here has to be substituted per cluster.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: traefik
+  namespace: traefik
+spec:
+  interval: 1h
+  chart:
+    spec:
+      chart: traefik
+      version: "41.2.0"
+      sourceRef:
+        kind: HelmRepository
+        name: traefik
+        namespace: traefik
+
+  # The chart's CRDs are skipped on install *and* on upgrade, for two
+  # independent reasons:
+  #
+  #  - it bundles the traefik.io CRDs (IngressRoute, Middleware and
+  #    friends), which this project never uses: it routes exclusively
+  #    through the Gateway API;
+  #  - it also bundles Gateway API CRDs older than the v1.6.1 the crds
+  #    layer installs. The safe-upgrades ValidatingAdmissionPolicy shipped
+  #    in that release rejects a downgrade of its own CRDs, which fails the
+  #    install outright rather than silently regressing the API version.
+  install:
+    crds: Skip
+  upgrade:
+    crds: Skip
+
+  values:
+    # NodePort rather than LoadBalancer so traffic coming from the kind
+    # extraPortMappings reaches Traefik on the node that owns the
+    # mappings.
+    service:
+      spec:
+        type: NodePort
+
+    ports:
+      web:
+        nodePort: 30080
+      # Dedicated gRPC entrypoint for the Temporal frontend. Traefik
+      # listens on 9233 internally and is exposed as NodePort 30723,
+      # which kind maps to the host.
+      grpc:
+        port: 9233
+        expose:
+          default: true
+        protocol: TCP
+        nodePort: 30723
+
+    # Route through the Kubernetes Gateway API (HTTPRoute / GRPCRoute)
+    # rather than Traefik's own IngressRoute CRDs.
+    providers:
+      kubernetesGateway:
+        enabled: true
+
+    # The chart-managed Gateway does not expose allowedRoutes.kinds in its
+    # values, and this project needs a listener restricted to GRPCRoute.
+    # So the Gateway is declared by hand in deploy/routing/gateway.yaml
+    # while the chart provides the GatewayClass the Gateway binds to.
+    gateway:
+      enabled: false
+    gatewayClass:
+      enabled: true
+
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 192Mi
+
+    global:
+      sendAnonymousUsage: false

@@ -1,0 +1,19 @@
+# The Web UI and frontend entry points.
+#
+# Every route must bind to a service that exists, which this layer's Flux
+# Kustomization guarantees with `dependsOn: temporal` and `wait: true`. A
+# route pointing at a missing backend leaves Traefik to re-resolve a
+# dangling reference later, which this ordering avoids entirely.
+#
+# The very same manifests reach both clusters: neither route matches on a
+# hostname, so there is nothing here for a cluster to override — and hence
+# no substitution variable in this layer.
+#
+# Gateway comes first in the list: the routes name it as their parentRef.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - gateway.yaml
+  - service-frontend.yaml
+  - httproute-web.yaml
+  - grpcroute-frontend.yaml

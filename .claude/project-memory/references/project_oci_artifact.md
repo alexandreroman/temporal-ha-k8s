@@ -1,0 +1,50 @@
+---
+name: OCI config artifact
+description: >-
+  The manifests ship as an OCI artifact — public on GHCR,
+  or from a local registry on the shared XDC network
+type: project
+---
+
+# OCI config artifact
+
+The contents of `deploy/` are published as an OCI artifact
+and pulled by an `OCIRepository` in each cluster. Two
+sources exist:
+
+- **`oci://ghcr.io/alexandreroman/temporal-ha-k8s`**, tag
+  `stable`, the default. A GitHub Actions workflow pushes
+  the immutable `${GITHUB_SHA}` tag and moves `stable` onto
+  it. The GHCR package has to be public for a fresh clone
+  to deploy without credentials, which is a one-time manual
+  setting on the package.
+- **A local `registry:2`** on the shared XDC container
+  network at a pinned address, tag `dev`, reached through
+  the `cluster-{a,b}-dev` bootstrap overlays. Those
+  overlays patch the `OCIRepository` with `insecure: true`,
+  because the registry speaks plain HTTP.
+
+A mutable tag is sufficient in both cases: Flux re-resolves
+the tag and compares the **digest**, so republishing `dev`
+is picked up without a version bump.
+
+**Why:** `source-controller` fetches the artifact itself
+rather than through containerd, so the registry has to be
+reachable from inside the cluster — `localhost` resolves to
+the pod. Putting the registry on the same network as the
+nodes, at a pinned address, is what makes one registry
+serve both clusters. The consequence is two addresses for
+one registry: the host pushes to `localhost`, the clusters
+pull from the network address. An OCI manifest does not
+embed the registry host and the repository path is the
+same, so this is sound.
+
+**How to apply:** `task up` tracks the public artifact;
+`task up-dev` starts the local registry, pushes `deploy/`
+to it and points both clusters at it. Iterate with `task
+dev-sync`, which re-pushes and nudges each cluster by
+annotating the `OCIRepository` with
+`reconcile.fluxcd.io/requestedAt` — the annotation, rather
+than `flux reconcile`, is what keeps the `flux` CLI out of
+the cluster-side workflow. See [GitOps deployment, no
+application code](project_scope.md).

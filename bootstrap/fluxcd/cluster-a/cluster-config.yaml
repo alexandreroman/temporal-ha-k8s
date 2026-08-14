@@ -1,0 +1,22 @@
+# The whole of cluster-a's identity.
+#
+# These two keys are the only per-cluster configuration in
+# the repository: the `temporal` layer substitutes them into
+# the HelmRelease both clusters share, so a cluster's
+# identity is stated once and everything else is shared by
+# construction.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cluster-config
+  namespace: flux-system
+data:
+  cluster_name: cluster-a
+  # Unique per cluster, and strictly below the group's
+  # failoverVersionIncrement (10, declared in the shared
+  # HelmRelease): this offset is stamped on every history
+  # event, and is how a conflicting history gets attributed
+  # to the cluster that wrote it after a split brain. Two
+  # clusters sharing the value, or one reaching the
+  # increment, makes that attribution ambiguous.
+  initial_failover_version: "1"

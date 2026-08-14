@@ -1,0 +1,7 @@
+# The operator lives in its own namespace, away from the PostgreSQL
+# instance it manages: the temporal namespace is torn down and recreated
+# on its own in this demo, and the operator has to survive that.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cloudnative-pg

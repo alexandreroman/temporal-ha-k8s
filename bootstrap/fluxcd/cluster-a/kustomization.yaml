@@ -1,0 +1,8 @@
+# cluster-a as deployed by default: the shared base, plus
+# this cluster's identity, tracking the artifact published to
+# GHCR.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../base
+  - cluster-config.yaml

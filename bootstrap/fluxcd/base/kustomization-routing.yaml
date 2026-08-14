@@ -1,0 +1,29 @@
+# Last layer: the Gateway, the routes and the NodePort
+# dedicated to replication.
+#
+# Last because every route binds to a Service that must
+# already exist, rather than leaving Traefik to re-resolve a
+# dangling backend later.
+#
+# The very same manifests go to both clusters: neither route
+# matches on a hostname, so there is nothing here for a
+# cluster to override.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: routing
+  namespace: flux-system
+spec:
+  interval: 10m
+  dependsOn:
+    - name: temporal
+  sourceRef:
+    kind: OCIRepository
+    name: temporal-ha
+  path: ./routing
+  prune: true
+  # Being the tail of the dependsOn chain, this object's
+  # Ready condition stands for the whole stack — it is what
+  # `task flux-ready` waits on.
+  wait: true
+  timeout: 5m

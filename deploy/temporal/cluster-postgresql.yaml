@@ -1,0 +1,42 @@
+# PostgreSQL backing one Temporal cluster.
+#
+# Deployed identically to both clusters: each one owns a private instance,
+# so there is nothing cluster-specific in here. In XDC, persistence is
+# never shared — replication happens at the Temporal level, on top of two
+# independent databases.
+#
+# This resource requires the CloudNativePG operator's defaulting and
+# validating webhooks to be answering, which the temporal layer's
+# `dependsOn: infra` with `wait: true` guarantees.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: temporal-postgresql
+  namespace: temporal
+spec:
+  # PostgreSQL 16 is the version used by Temporal's own docker-compose
+  # setup. Never bump this major through the image tag alone: CNPG treats
+  # a major change as an in-place upgrade it cannot perform.
+  imageName: ghcr.io/cloudnative-pg/postgresql:16
+  # A single instance is enough. Availability here is provided by the
+  # second Temporal cluster, not by PostgreSQL replication.
+  instances: 1
+  # Test/dev only — keep the footprint small enough that PostgreSQL,
+  # Traefik and the Temporal services all schedule on the single kind node
+  # of two parallel clusters.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+  storage:
+    size: 1Gi
+  bootstrap:
+    initdb:
+      database: temporal
+      owner: temporal
+      # Temporal's schema job creates the visibility database itself,
+      # which requires CREATEDB.
+      postInitSQL:
+        - ALTER USER temporal CREATEDB

@@ -1,0 +1,12 @@
+# Upstream Traefik chart repository.
+#
+# As for CloudNativePG, only the index is polled: the chart version is
+# pinned in the HelmRelease, so upgrading is a commit, never a surprise.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: traefik
+  namespace: traefik
+spec:
+  url: https://traefik.github.io/charts
+  interval: 1h
