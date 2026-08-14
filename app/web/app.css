@@ -1,0 +1,254 @@
+/* Tailwind source for the demo page. Built by the standalone binary at image
+   build time into static/app.css — see README.md. */
+
+/* index.html is the only file carrying class names, so automatic source
+   detection is turned off rather than left to scan the whole Go module. */
+@import "tailwindcss" source(none);
+@source "./index.html";
+
+@theme {
+  /* Temporal-aligned dark theme. Cluster hues are the two categorical slots and
+     carry identity everywhere; text always wears an ink token, never a hue.
+     The pair is validated for colour-vision deficiency against this surface. */
+  --color-bg: #141414;
+  --color-surface: #1a1a19;
+  --color-raised: #212120;
+  --color-line: #2c2c2a;
+  --color-line-strong: #3a3a37;
+
+  --color-ink: #f5f5f3;
+  --color-ink-2: #a3a39e;
+  --color-ink-3: #6f6f6a;
+
+  --color-cluster-a: #b664ff;
+  --color-cluster-b: #12a56f;
+  --color-fail: #ff5555;
+  --color-idle: #55554f;
+
+  --font-display: "Aeonik", "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* One gutter between panels and one pad inside them, both fluid, so the page
+     keeps its proportions from a phone to a wall display. */
+  --spacing-gutter: clamp(12px, 1.6vw, 24px);
+  --spacing-pad: clamp(14px, 1.8vw, 26px);
+
+  --radius-panel: 10px;
+
+  --animate-breathe: breathe 2.6s ease-in-out infinite;
+  --animate-breathe-slow: breathe 3.4s ease-in-out infinite;
+  --animate-rise: rise 220ms ease-out;
+  --animate-fade: fade 260ms ease-out;
+}
+
+@keyframes breathe {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@keyframes rise {
+  from {
+    transform: scaleY(0.2);
+    opacity: 0;
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* Vendored so the page depends on nothing but the frontend serving it: during a
+   failover the one thing worth watching must not wait on a font CDN. The files
+   are the latin subsets; the browser falls back per glyph for anything else. */
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url("fonts/space-grotesk-latin.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/ibm-plex-mono-400-latin.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("fonts/ibm-plex-mono-500-latin.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("fonts/ibm-plex-mono-600-latin.woff2") format("woff2");
+}
+
+@layer components {
+  /* The mono micro-label every panel and field caption wears. */
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--color-ink-3);
+  }
+
+  /* Tabular figures keep a counter from nudging the layout as it ticks. */
+  .num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+  }
+
+  /* The role pill borrows the card's hue, so it lives with the cards rather
+     than in the markup where the hue is only a custom property. */
+  .role {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--color-line-strong);
+    color: var(--color-ink-2);
+    white-space: nowrap;
+  }
+
+  .role.active {
+    border-color: var(--hue);
+    color: var(--color-ink);
+    background: color-mix(in srgb, var(--hue) 16%, transparent);
+  }
+
+  .role.down {
+    border-color: var(--color-fail);
+    color: var(--color-fail);
+  }
+
+  /* One bar per second, coloured by the cluster that executed that tick. The
+     strip is the proof: the row has no hole where the failover happened. */
+  .ribbon {
+    position: relative;
+    height: clamp(64px, 9vw, 104px);
+    display: flex;
+    align-items: flex-end;
+    gap: 2px;
+    overflow: hidden;
+    /* Room above the bars for a failover label, so it never sits on the data. */
+    padding-top: 15px;
+  }
+
+  .ribbon .bar {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 2px;
+    border-radius: 3px 3px 0 0;
+    animation: var(--animate-rise);
+  }
+
+  .ribbon .bar.a {
+    background: var(--color-cluster-a);
+  }
+
+  .ribbon .bar.b {
+    background: var(--color-cluster-b);
+  }
+
+  /* A second in which no tick was recorded. Drawn full height because the column
+     is time, and time did pass — it is the work that is missing, not the interval. */
+  .ribbon .bar.gap {
+    background: color-mix(in srgb, var(--color-fail) 20%, transparent);
+    border-bottom: 2px solid var(--color-fail);
+    border-radius: 0;
+  }
+
+  /* A second the frontend could not read. Neutral on purpose: it wears neither a
+     cluster hue nor the gap's red, because it is a hole in the observation and
+     not a finding about the service. The hatch reads as "no reading" at a
+     glance, and the greys keep the strip legible for colour-vision deficiency. */
+  .ribbon .bar.unknown {
+    background: repeating-linear-gradient(
+      -45deg,
+      var(--color-idle) 0 2px,
+      transparent 2px 5px
+    );
+    border-bottom: 2px solid var(--color-line-strong);
+    border-radius: 0;
+  }
+
+  /* A failover is an event on the time axis, so it is drawn as one: a rule
+     between two bars, not a colour change you have to infer. */
+  .ribbon .mark {
+    position: relative;
+    flex: 0 0 1px;
+    align-self: stretch;
+    background: var(--color-line-strong);
+  }
+
+  .ribbon .mark::after {
+    content: attr(data-label);
+    position: absolute;
+    bottom: 100%;
+    left: 5px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    color: var(--color-ink-2);
+  }
+
+  .ribbon .mark.unplanned {
+    background: var(--color-fail);
+  }
+
+  /* A marker near the right edge would run its label off the panel, so the label
+     flips to the side that still has room. */
+  .ribbon .mark.flip::after {
+    left: auto;
+    right: 5px;
+  }
+
+  /* The rolling window of the tick rate this cluster's worker is being handed. */
+  .spark {
+    display: flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 26px;
+    margin-top: 12px;
+  }
+
+  .spark i {
+    flex: 1 1 0;
+    min-height: 2px;
+    border-radius: 2px 2px 0 0;
+    background: var(--hue);
+  }
+
+  .spark.idle i {
+    background: var(--color-idle);
+  }
+}
+
+/* Unlayered so it outranks every animation utility above. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+  }
+}

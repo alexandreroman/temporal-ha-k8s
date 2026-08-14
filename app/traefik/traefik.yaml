@@ -1,0 +1,28 @@
+# Traefik static configuration. Traefik reads
+# /etc/traefik/traefik.yaml on startup on its own, so the
+# container is started without arguments.
+
+entryPoints:
+  web:
+    address: ":8080"
+
+providers:
+  # The file provider, so the load balancer and its health
+  # check are declared in one readable place and the stack
+  # holds no privilege it does not need: label-based routing
+  # would require the Docker socket, which grants control of
+  # the host's container runtime.
+  file:
+    directory: /etc/traefik/dynamic
+    watch: true
+
+# The demo is about which frontend answers, and the access log
+# names the backend that served each request.
+accessLog: {}
+
+log:
+  level: INFO
+
+# No `api` section, so neither the API nor the dashboard is
+# enabled: reaching the dashboard takes a router of its own on
+# top, and the demo reads none of what it shows.

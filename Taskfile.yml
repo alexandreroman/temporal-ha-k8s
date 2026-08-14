@@ -105,6 +105,16 @@ includes:
       XDC_NETWORK: "{{.XDC_NETWORK}}"
       XDC_SUBNET: "{{.XDC_SUBNET}}"
       DEV: "{{.DEV}}"
+  # The demo application, run outside the clusters with
+  # Compose. Flattened into this namespace so its tasks read as
+  # `demo-up` and `demo-down`, alongside the `demo-start` and
+  # `demo-list` helpers below.
+  demo:
+    taskfile: ./taskfiles/demo.yml
+    flatten: true
+    vars:
+      PROVIDER: "{{.PROVIDER}}"
+      XDC_NETWORK: "{{.XDC_NETWORK}}"
 
 tasks:
   default:
@@ -242,13 +252,15 @@ tasks:
         --revision "$(git rev-parse --abbrev-ref HEAD)@sha1:$(git rev-parse HEAD)"
 
   down:
-    desc: Delete both clusters, the local registry and the shared network
+    desc: Delete both clusters, the local registry and the shared network (run demo-down first)
     cmds:
       - task: a:delete
       - task: b:delete
       # Before net-delete: the registry holds an address on the
       # shared network, and a network with a container still
-      # attached cannot be removed.
+      # attached cannot be removed. The demo app holds
+      # addresses on that network too, which is why
+      # `task demo-down` belongs before this task.
       - task: registry-down
       - task: net-delete
 

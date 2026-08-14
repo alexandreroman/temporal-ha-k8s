@@ -28,6 +28,10 @@ committing to a topology.
 - **One command up, one command down** — `task up` builds
   the pair, connects them, and creates the replicated
   namespace.
+- **A demo application that watches** — a Go app running
+  outside both clusters shows the failover as it happens,
+  and every value on its screen is reachable through
+  Temporal's public API.
 
 ## How it works
 
@@ -186,6 +190,58 @@ per the replication lag noted above. Nothing has to be
 re-run once `cluster-a` comes back: namespace metadata
 replicates, so it picks up the new active cluster by itself.
 
+### Watch a failover in the demo application
+
+`app/` holds a small Go application that renders the
+failover live. Start it once both clusters are up:
+
+```sh
+task demo-up
+```
+
+Then open <http://127.0.0.1:8090>.
+
+It runs five containers on the clusters' own network: two
+frontend instances — one per Temporal cluster, each holding
+a single connection to its own — two workers, and Traefik in
+front. Traefik serves whichever frontend reports itself
+active, so the page follows the namespace from one cluster
+to the other.
+
+The screen is read-only: it never promotes a cluster. Drive
+the failover with `task failover` and watch it land.
+
+A single durable execution supplies the data. It runs one
+activity per second, the ribbon draws one bar per second
+coloured by the cluster that executed it, and the bar is
+missing when no tick was recorded. A cluster the page cannot
+read is drawn as *not observed* rather than as healthy — the
+screen never claims a reading it does not have.
+
+> [!IMPORTANT]
+> Run `task demo-down` before `task down`. Tearing the
+> clusters down removes the shared network, which fails
+> while the application's containers are still attached to
+> it.
+
+What the application makes visible:
+
+- **A planned failover does not interrupt client calls.**
+  The instance on the passive side keeps answering, because
+  Temporal forwards the state-effecting APIs to the active
+  cluster.
+- **It does interrupt the running execution.** The tick
+  counter stops for roughly 30 to 60 seconds across a
+  promotion, then resumes where it left off. No tick is
+  lost, and the ribbon draws the pause as a real gap.
+- **An unplanned failover replays a tick.** The last
+  activity's completion may not have replicated, so the
+  promoted cluster runs that tick a second time. The log
+  marks it as re-executed.
+- **The standby worker is idle, not broken.** It polls and
+  is handed nothing, which is what a task-queue poll never
+  being forwarded looks like from the outside.
+
 ### Other tasks
 
 ```sh
@@ -308,6 +364,7 @@ operations.
 | `bootstrap/kind/`       | Kind topology, one file per cluster; they differ only in host ports   |
 | `bootstrap/fluxcd/`     | The artifact source and the four layer definitions, plus one overlay per cluster |
 | `deploy/`               | The config artifact: the four layers, byte-identical on both clusters |
+| `app/`                  | The demo application: two frontends, two workers and Traefik, on Compose |
 | `taskfiles/cluster.yml` | The single deployment procedure, included once per cluster            |
 
 ## Contributing

@@ -1,0 +1,20 @@
+# The build context is limited to what the image build reads:
+# the Go module and the web sources. Everything else would only
+# grow the context and give Tailwind extra files to scan.
+.dockerignore
+Dockerfile
+compose.yaml
+traefik/
+
+# Built by the css stage inside the image, so a copy left on
+# the host by a local Tailwind run never reaches the build.
+web/static/app.css
+
+# Local build and test output.
+bin/
+dist/
+tmp/
+*.test
+*.out
+
+.DS_Store

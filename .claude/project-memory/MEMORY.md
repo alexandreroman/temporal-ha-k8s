@@ -19,6 +19,9 @@
 - [Line length limits](references/feedback_line_length.md) — 80 cols text/Markdown, 120 cols code/YAML
 - [Markdown style conventions](references/feedback_markdown_style.md) — blank lines around headings/lists, fenced blocks with language tag
 - [Comments explain the "why", never the history](references/feedback_explain_why_comments.md) — non-obvious choices as standing facts; no prior state, no "replaces X"
+- [The demo UI shows only measured values](references/feedback_only_measured_values.md) — no invented identifier, no blank value; unmeasured reads as unknown
+- [Shared numbers come from the execution](references/feedback_shared_values_from_execution.md) — derived from workflow history, never accumulated in a process field
+- [The web assets are embedded from the module root](references/feedback_go_embed_web_assets.md) — `app/assets.go` embeds `app/web/`; a pattern cannot climb out of its directory
 - [Use latest stable versions](references/feedback_latest_stable_versions.md) — verify current stable release before adopting any component
 - [CloudNativePG PostgreSQL major version](references/feedback_cnpg_postgres_major.md) — keep PostgreSQL at major 16; never bump the major via the image tag
 - [CRD installation policy](references/feedback_crd_installation.md) — nothing vendored; charts ship their own, Gateway API as a pinned remote base
@@ -33,7 +36,9 @@
 - [Shared vs per-cluster configuration split](references/project_config_split.md) — what must be identical across an XDC group
 - [Temporal XDC bootstrap constraints](references/project_xdc_bootstrap.md) — the startup and convergence rules that shape the peering procedure
 - [Global namespace deletion is per-cluster](references/project_global_namespace_deletion.md) — deletion does not replicate; both sides must be cleaned
-- [GitOps deployment, no application code](references/project_scope.md) — Flux CD reconciles four layers from an OCI artifact; no workflow code
+- [GitOps deployment, application code outside the artifact](references/project_scope.md) — Flux CD reconciles four layers from an OCI artifact; the app lives in `app/`
+- [Demo application](references/project_demo_app.md) — two frontends and two workers on Compose, behind Traefik; `/healthz` means "my cluster is active"
+- [A failover stalls the running execution](references/project_failover_stalls_execution.md) — clients keep being served; an in-flight workflow pauses 30-60s
 - [OCI config artifact](references/project_oci_artifact.md) — public GHCR tag `stable`, or a local registry on the XDC network for dev
 - [Operations outside GitOps](references/project_gitops_boundary.md) — peering, namespace creation and failover stay imperative in Task
 - [Workers bind to one cluster, clients do not](references/project_worker_cluster_binding.md) — task-queue polls are never forwarded

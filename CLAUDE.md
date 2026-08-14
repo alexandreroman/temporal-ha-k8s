@@ -28,6 +28,8 @@ task up-dev                  # same, from a local registry instead of GHCR
 task dev-sync                # re-push the artifact and nudge both clusters
 task status                  # replication state on both sides
 task failover TO=cluster-b   # promote cluster-b to active
+task demo-up                 # the demo app, on http://127.0.0.1:8090
+task demo-down               # stop it — required before `task down`
 task down                    # tear everything down
 ```
 
@@ -47,8 +49,14 @@ task down                    # tear everything down
   `infra` (CloudNativePG and Traefik), `temporal` (CNPG
   `Cluster` and the Temporal HelmRelease), `routing`
   (Gateway, routes and the replication NodePort)
+- `app/` — the demo application, in Go, deployed with
+  Docker Compose outside both clusters: two frontend
+  instances (UI + API, one per Temporal cluster), two
+  workers, and Traefik in front. It observes the failover
+  through Temporal's public API and never takes part in it
 - `taskfiles/cluster.yml` — the single deployment
   procedure, included twice with different vars
+- `taskfiles/demo.yml` — the demo app's Compose lifecycle
 
 ## Agents
 

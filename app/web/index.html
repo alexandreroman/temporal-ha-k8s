@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Namespace failover · demo</title>
+<link rel="icon" type="image/svg+xml" href="static/favicon.svg">
+<link rel="preload" href="static/fonts/space-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="static/app.css">
+</head>
+<body class="bg-bg font-display text-ink text-[clamp(14px,0.95vw,16px)] leading-[1.45] antialiased">
+<div class="mx-auto flex min-h-screen max-w-[1600px] flex-col gap-gutter p-gutter">
+
+  <header class="flex flex-wrap items-center justify-between gap-x-gutter gap-y-2">
+    <div class="flex flex-wrap items-baseline gap-3">
+      <!-- Two clusters, one namespace: the mark is the intersection of the pair,
+           each ring in that cluster's hue. -->
+      <svg class="h-auto w-[clamp(26px,2.6vw,34px)] flex-none self-center" viewBox="0 0 32 32" role="img"
+           aria-label="Two clusters, one namespace">
+        <clipPath id="lens"><circle cx="20" cy="16" r="8"/></clipPath>
+        <circle cx="12" cy="16" r="8" clip-path="url(#lens)" fill="var(--color-ink)" opacity="0.16"/>
+        <circle cx="12" cy="16" r="8" fill="none" stroke="var(--color-cluster-a)" stroke-width="2"/>
+        <circle cx="20" cy="16" r="8" fill="none" stroke="var(--color-cluster-b)" stroke-width="2"/>
+      </svg>
+      <h1 class="text-[clamp(19px,2.1vw,28px)] font-bold tracking-[-0.02em]">Namespace failover</h1>
+    </div>
+
+    <a class="group flex items-center gap-2.5 rounded-md p-1 no-underline focus-visible:outline-2
+              focus-visible:outline-offset-2 focus-visible:outline-cluster-a"
+       href="https://temporal.io" target="_blank" rel="noreferrer noopener">
+      <span class="eyebrow transition-colors duration-[120ms] group-hover:text-ink-2">Powered by</span>
+      <!-- Official horizontal lockup, light artwork for dark surfaces.
+           Vendored next to the page rather than hotlinked. -->
+      <img src="temporal-lockup.png" alt="Temporal" width="3288" height="982"
+           class="block h-[clamp(26px,2.7vw,36px)] w-auto flex-none">
+    </a>
+  </header>
+
+  <!-- Which instance Traefik is serving, and how old what you are looking at is. A
+       frozen screen looks exactly like a live one without this line. -->
+  <div class="flex items-center gap-[9px] -mt-1 -mb-1.5">
+    <span id="served-dot" class="inline-block size-2 flex-none rounded-full bg-cluster-b animate-breathe"></span>
+    <span id="served-text" class="eyebrow">Connecting…</span>
+  </div>
+
+  <section class="rounded-panel border border-line bg-surface p-pad" aria-labelledby="continuity-title">
+    <div class="mb-[18px] flex flex-wrap items-end justify-between gap-gutter">
+      <div>
+        <span class="eyebrow" id="continuity-title">Longest gap between ticks</span>
+        <div class="flex items-baseline gap-2.5">
+          <span class="num text-[clamp(30px,4.4vw,56px)] font-medium leading-none tracking-[-0.03em]"
+                id="gap-value">0</span>
+          <span class="font-mono text-[15px] text-ink-2" id="gap-unit">ms</span>
+        </div>
+      </div>
+      <div class="flex flex-wrap gap-x-[clamp(16px,2.4vw,34px)] gap-y-1.5">
+        <div>
+          <span class="eyebrow block">Gaps</span>
+          <span class="num text-[clamp(15px,1.3vw,18px)]" id="tally-gaps">0</span>
+        </div>
+        <div>
+          <span class="eyebrow block">Failovers</span>
+          <span class="num text-[clamp(15px,1.3vw,18px)]" id="tally-fo">0</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- One bar per tick, and a tick is one activity that sleeps a second. A tick
+         therefore exists only if a worker was handed the task, which is what makes a
+         missing tick worth drawing: the column advances, the work does not. -->
+    <div>
+      <div class="mb-[7px] flex items-baseline justify-between gap-3">
+        <span class="eyebrow">Heartbeat · one activity per tick, 1 s each</span>
+        <span class="num text-[12.5px] text-ink-3" id="stream-tally"></span>
+      </div>
+      <div class="ribbon" id="ribbon" role="img"
+           aria-label="One bar per tick, coloured by the cluster that executed it"></div>
+    </div>
+
+    <div class="mt-2.5 flex justify-between border-t border-line pt-2">
+      <span class="eyebrow" id="axis-start">60 s ago</span>
+      <span class="eyebrow">now</span>
+    </div>
+
+    <div class="mt-3.5 flex flex-wrap gap-x-5 gap-y-2 text-[13px] text-ink-2">
+      <span class="flex items-center gap-[7px]">
+        <i class="inline-block size-2 flex-none rounded-full bg-cluster-a"></i> Executed by cluster-a
+      </span>
+      <span class="flex items-center gap-[7px]">
+        <i class="inline-block size-2 flex-none rounded-full bg-cluster-b"></i> Executed by cluster-b
+      </span>
+      <span class="flex items-center gap-[7px]">
+        <i class="inline-block size-2 flex-none rounded-full bg-fail"></i> No tick recorded
+      </span>
+      <!-- A second the frontend could not read is its own state: it says nothing
+           about the service, only about what this instance could see. -->
+      <span class="flex items-center gap-[7px]">
+        <i class="inline-block size-2 flex-none rounded-full bg-idle"></i> Not observed
+      </span>
+      <span class="text-ink-3">One bar per second · colour = cluster that ran it</span>
+    </div>
+  </section>
+
+  <div class="grid grid-cols-[repeat(auto-fit,minmax(300px,1fr))] gap-gutter" id="clusters"></div>
+
+  <section class="rounded-panel border border-line bg-surface p-pad">
+    <span class="eyebrow">One durable execution · heartbeat</span>
+    <div class="mt-3.5 flex flex-col-reverse font-mono text-[13px]" id="log"></div>
+  </section>
+
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  const POLL_MS = 1000;
+  // A poll that has not answered within one cadence is already the stale case, so it
+  // is abandoned rather than left to pile up behind the next one.
+  const POLL_TIMEOUT_MS = 2500;
+  // The served line ages between polls, so it repaints faster than the data changes.
+  const AGE_MS = 250;
+  const LOG_ROWS = 7;
+  const SPARK_SAMPLES = 24;
+  // One activity per second, so a worker being handed every task sits at 60 a minute.
+  const FULL_RATE = 60;
+
+  const HUES = {
+    "cluster-a": "var(--color-cluster-a)",
+    "cluster-b": "var(--color-cluster-b)",
+  };
+
+  const DOT = "inline-block size-2 flex-none rounded-full";
+
+  const $ = (id) => document.getElementById(id);
+  const ribbon = $("ribbon");
+  const clusters = $("clusters");
+  const log = $("log");
+
+  // The last snapshot the frontend answered with. It stays on screen when a poll
+  // fails: the failover is exactly the moment a poll may fail, and blanking the
+  // screen would hide what the demo exists to show.
+  let snapshot = null;
+  let stale = false;
+  let capacity = 80;
+  let lastBarAt = null;
+  let lastLogKey = null;
+  const sparks = new Map();
+
+  const esc = (value) =>
+    String(value ?? "").replace(/[&<>"']/g, (ch) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
+
+  const short = (name) => (name === "cluster-a" ? "a" : "b");
+
+  const seconds = (ms) => (Number(ms) / 1000).toFixed(1);
+
+  function ageSeconds(generatedAt) {
+    const at = Date.parse(generatedAt);
+    if (Number.isNaN(at)) return 0;
+    // Clock skew between the browser and the frontend must not read as a negative age.
+    return Math.max(0, (Date.now() - at) / 1000);
+  }
+
+  /* ---------- polling ---------- */
+
+  async function poll() {
+    try {
+      const response = await fetch("/api/state", {
+        cache: "no-store",
+        signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      snapshot = await response.json();
+      stale = false;
+      for (const cluster of snapshot.clusters ?? []) recordSpark(cluster);
+    } catch {
+      stale = true;
+    }
+    render();
+  }
+
+  function render() {
+    renderServed();
+    if (!snapshot) return;
+    renderRibbon();
+    renderTallies();
+    renderClusters();
+    renderLog();
+  }
+
+  /* ---------- the served line ---------- */
+
+  function renderServed() {
+    $("served-dot").className = `${DOT} animate-breathe ${stale ? "bg-fail" : "bg-cluster-b"}`;
+    const text = $("served-text");
+    text.className = stale ? "eyebrow text-fail" : "eyebrow";
+
+    if (!snapshot) {
+      text.textContent = "Connecting…";
+      return;
+    }
+    const age = ageSeconds(snapshot.generatedAt).toFixed(1);
+    text.textContent = stale
+      ? `Reconnecting · showing data as of ${age} s ago`
+      : `Served by ${snapshot.servedBy} · reading ${snapshot.readingCluster} · as of ${age} s ago`;
+  }
+
+  /* ---------- the ribbon ---------- */
+
+  // The bar count follows the panel width so the strip always spans it: on a phone
+  // it is a coarser sample of the same window, never a clipped one.
+  function measure() {
+    const width = ribbon.clientWidth || 800;
+    capacity = Math.max(20, Math.min(160, Math.floor(width / 9)));
+    if (snapshot) renderRibbon();
+  }
+
+  // Bar heights vary so the strip reads as measured samples rather than a fill. The
+  // height comes from the timestamp, so a bar keeps it across repaints and resizes.
+  function barHeight(at) {
+    let hash = 0;
+    for (let i = 0; i < at.length; i += 1) hash = (hash * 31 + at.charCodeAt(i)) % 1009;
+    return 62 + (hash % 38);
+  }
+
+  function ribbonItems(entries) {
+    if (entries.length === 0) return [];
+    const from = Date.parse(entries[0].at);
+    const marks = (snapshot.marks ?? [])
+      // A marker with nothing left before it carries no information.
+      .filter((mark) => Date.parse(mark.at) > from)
+      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+
+    const items = [];
+    let next = 0;
+    for (const entry of entries) {
+      const at = Date.parse(entry.at);
+      while (next < marks.length && Date.parse(marks[next].at) <= at) {
+        items.push({ mark: marks[next] });
+        next += 1;
+      }
+      items.push({ entry });
+    }
+    while (next < marks.length) {
+      items.push({ mark: marks[next] });
+      next += 1;
+    }
+    return items;
+  }
+
+  function renderRibbon() {
+    const entries = (snapshot.ribbon ?? []).slice(-capacity);
+    // One bar is one second, so the window in seconds is the bar count. Saying "60 s"
+    // on a strip that holds 90 would be a small lie repeated all day.
+    $("axis-start").textContent = `${entries.length} s ago`;
+
+    const items = ribbonItems(entries);
+    const newest = entries[entries.length - 1];
+    const fresh = newest !== undefined && newest.at !== lastBarAt;
+    lastBarAt = newest ? newest.at : null;
+
+    ribbon.replaceChildren(...items.map((item, i) => {
+      const element = document.createElement("div");
+      if (item.mark) {
+        const label = item.mark.unplanned ? "unplanned failover → " : "failover → ";
+        const flip = i > items.length * 0.6;
+        element.className = `mark${item.mark.unplanned ? " unplanned" : ""}${flip ? " flip" : ""}`;
+        element.dataset.label = label + item.mark.cluster;
+        return element;
+      }
+      const { entry } = item;
+      // A second nobody could read is drawn as neither a tick nor a gap: the strip
+      // must not assert service for an interval this frontend never saw. A slot
+      // carrying no state is exactly as unobserved.
+      const barState = entry.state ?? "unknown";
+      const ticked = barState === "tick";
+      element.className = `bar ${ticked ? short(entry.cluster) : barState}`;
+      element.style.height = `${ticked ? barHeight(entry.at) : 100}%`;
+      // Only a bar that was not on screen a moment ago has anything to animate in.
+      if (!(fresh && i === items.length - 1)) element.style.animation = "none";
+      return element;
+    }));
+  }
+
+  /* ---------- headline readouts ---------- */
+
+  function renderTallies() {
+    $("tally-gaps").textContent = snapshot.gaps ?? 0;
+    $("tally-fo").textContent = snapshot.failovers ?? 0;
+    $("stream-tally").textContent = `tick ${Number(snapshot.tick ?? 0).toLocaleString("en-US")}`;
+
+    const gap = Number(snapshot.longestGapMs ?? 0);
+    const value = $("gap-value");
+    value.classList.toggle("text-fail", gap > 0);
+    value.textContent = gap >= 1000 ? seconds(gap) : String(gap);
+    $("gap-unit").textContent = gap >= 1000 ? "s" : "ms";
+  }
+
+  /* ---------- cluster cards ---------- */
+
+  // A serving worker shows the rate it is being handed; a standby one shows the
+  // floor, which is the honest reading — it is polling and being handed nothing.
+  function recordSpark(cluster) {
+    const rate = Number(cluster.ticksPerMin) || 0;
+    const previous = sparks.get(cluster.name);
+    // The first snapshot seeds the whole window so the panel is legible from the
+    // first paint; every later poll replaces one sample with a real reading.
+    const samples = previous
+      ? [...previous.slice(1), rate]
+      : Array.from({ length: SPARK_SAMPLES }, () => rate);
+    sparks.set(cluster.name, samples);
+  }
+
+  // The version is a fact only where the namespace answered, so a cluster whose read
+  // failed reports none: a zero on the card would read as a version it actually holds.
+  function failoverVersion(cluster) {
+    const version = cluster.failoverVersion ?? null;
+    if (version === null) return small("unknown", "the namespace was not read");
+    return esc(version);
+  }
+
+  // No API reports replication lag, so the card does not claim one: it reports how
+  // far behind the history this cluster can see is, measured as any observer would.
+  function historyBehind(cluster) {
+    if (!cluster.reachable) return small("—", "unreachable");
+    if (cluster.isHistorySource) return small("—", "this side writes the history");
+    return small(`${seconds(cluster.historyBehindMs)} s`, "last replicated event");
+  }
+
+  function peerLink(cluster) {
+    if (!cluster.reachable) return small("lost", "connection · replication");
+    const both = cluster.peerConnectionEnabled && cluster.peerReplicationEnabled;
+    if (both) return small("enabled", "connection · replication");
+    const word = (on) => (on ? "enabled" : "disabled");
+    return small(`${word(cluster.peerConnectionEnabled)} · ${word(cluster.peerReplicationEnabled)}`,
+      "connection · replication");
+  }
+
+  // The instance's own QueryWorkflow, which is one of the calls Temporal forwards, so
+  // the card reports what came back instead of what the cluster's role would imply.
+  // A call nobody measured reads as unknown rather than as an outcome it never had:
+  // only the instance itself observes its own call, and a silent one reports none.
+  function clientCall(cluster) {
+    const call = cluster.clientCall ?? {};
+    return small(call.outcome || "unknown", call.detail || `query · ${call.latencyMs} ms`);
+  }
+
+  function small(value, note) {
+    return `${esc(value)}<small class="block font-display text-[12px] text-ink-3">${esc(note)}</small>`;
+  }
+
+  // Everything here comes from asking this cluster about its task queue. When the
+  // cluster cannot be asked, the honest answer is that its pollers are invisible —
+  // not that the worker is gone, which is a thing the backend cannot know.
+  function workerBox(cluster, serving) {
+    if (!cluster.pollersKnown) {
+      return {
+        dot: `${DOT} bg-fail`,
+        idle: true,
+        text: "Pollers unknown",
+        note: "This cluster cannot be asked, so its poller is invisible from here — not absent.",
+      };
+    }
+    const poller = (cluster.pollers ?? [])[0];
+    const seen = poller ? `last seen ${seconds(poller.lastSeenMs)} s ago` : "no poller";
+    if (serving) {
+      return {
+        dot: `${DOT} bg-[var(--hue)]`,
+        idle: false,
+        text: `Serving · ${Number(cluster.ticksPerMin) || 0} ticks/min`,
+        note: poller
+          ? `Poller ${poller.identity} on task queue demo, ${seen}.`
+          : "No poller on task queue demo.",
+      };
+    }
+    return {
+      dot: `${DOT} bg-idle animate-breathe-slow`,
+      idle: true,
+      text: "Polling · 0 tasks",
+      note: `${poller ? `Poller ${poller.identity}, ${seen}` : "No poller on task queue demo"}. ` +
+        "Task-queue polls are never forwarded, so a standby cluster hands it nothing.",
+    };
+  }
+
+  function cardMarkup(cluster) {
+    const hue = HUES[cluster.name] ?? "var(--color-ink-3)";
+    const down = !cluster.reachable;
+    const serving = cluster.role === "active" && !down;
+    const roleClass = down ? "down" : serving ? "active" : "";
+    const worker = workerBox(cluster, serving);
+    const samples = sparks.get(cluster.name) ?? [];
+    const bars = samples
+      .map((rate) => `<i style="height:${Math.max(0, Math.min(100, (rate / FULL_RATE) * 100))}%"></i>`)
+      .join("");
+
+    // The grid stretches both cards to the taller one; laying each out as a column
+    // lets the worker box sit on the floor of both, so the pair reads as one row.
+    return `
+      <section class="rounded-panel border bg-surface p-pad relative flex flex-col overflow-hidden
+                      ${down ? "border-dashed border-fail" : "border-line"}"
+               style="--hue:${hue}">
+        <span class="absolute inset-y-0 left-0 w-[3px]"
+              style="background:${down ? "var(--color-fail)" : "var(--hue)"}"></span>
+        <div class="mb-4 flex items-center justify-between gap-3">
+          <h2 class="flex items-center gap-2.5 font-mono text-[clamp(15px,1.4vw,18px)] font-medium">
+            <span class="${DOT}" style="background:${down ? "var(--color-fail)" : hue}"></span>${esc(cluster.name)}
+          </h2>
+          <span class="role ${roleClass}">${esc(String(down ? "unreachable" : cluster.role).toUpperCase())}</span>
+        </div>
+        <div class="mb-4 flex flex-col">
+          ${row("Failover version", failoverVersion(cluster))}
+          ${row("History behind by", historyBehind(cluster))}
+          ${row("Peer link", peerLink(cluster))}
+          ${row("Client calls", clientCall(cluster))}
+        </div>
+        <!-- The standby worker is the point the screen exists to make: connected,
+             polling, handed nothing. It reads calm, not broken — and not busy. -->
+        <div class="mt-auto rounded-lg border border-line bg-raised p-3.5">
+          <div class="flex items-center gap-[9px] font-mono text-[13px]">
+            <span class="${worker.dot}"></span>${worker.text}
+          </div>
+          <!-- The same three lines are reserved whatever the note says, so both boxes
+               match without padding the shorter copy out to fill the space. -->
+          <div class="mt-1.5 min-h-[calc(3*1.45em)] text-[12px] text-ink-3">${esc(worker.note)}</div>
+          <div class="spark ${worker.idle ? "idle" : ""}">${bars}</div>
+        </div>
+      </section>`;
+  }
+
+  function row(key, value) {
+    return `
+      <div class="flex items-baseline justify-between gap-4 border-t border-line py-[9px] first:border-t-0">
+        <span class="text-[13px] text-ink-2">${key}</span>
+        <span class="num text-right">${value}</span>
+      </div>`;
+  }
+
+  function renderClusters() {
+    clusters.innerHTML = (snapshot.clusters ?? []).map(cardMarkup).join("");
+  }
+
+  /* ---------- the durable execution log ---------- */
+
+  // A tick carries the cluster that executed it, so a failover shows up in the list
+  // as the point where that cluster changes; the marker supplies its version.
+  function logItems() {
+    const ticks = snapshot.ticks ?? [];
+    const changes = [];
+    for (let i = 1; i < ticks.length; i += 1) {
+      if (ticks[i].cluster !== ticks[i - 1].cluster) changes.push(i);
+    }
+    const marks = changes.length ? (snapshot.marks ?? []).slice(-changes.length) : [];
+
+    const items = [];
+    let nextChange = 0;
+    for (let i = 0; i < ticks.length; i += 1) {
+      if (changes[nextChange] === i) {
+        const mark = marks[nextChange];
+        const version = mark ? ` · version ${mark.version}` : "";
+        items.push({ key: `sep-${ticks[i].n}`, separator: `failover → ${ticks[i].cluster}${version}` });
+        nextChange += 1;
+      }
+      items.push({ key: `tick-${ticks[i].n}-${ticks[i].reExecuted ? "re" : ""}`, tick: ticks[i] });
+    }
+    return items;
+  }
+
+  function renderLog() {
+    const items = logItems().slice(-LOG_ROWS);
+    const newest = items[items.length - 1];
+    const fresh = newest !== undefined && newest.key !== lastLogKey;
+    lastLogKey = newest ? newest.key : null;
+
+    // The panel reverses its column, so the oldest entry sits at the bottom and it is
+    // the one the shared bottom rule has to skip.
+    log.replaceChildren(...items.map((item, i) => {
+      const element = document.createElement("div");
+      const animate = fresh && i === items.length - 1 ? " animate-fade" : "";
+      if (item.separator) {
+        // The trailing rule is the pseudo-element the after: utilities fill in.
+        element.className = "flex items-center gap-3 border-b border-line py-2.5 text-[11px] uppercase " +
+          "tracking-[0.1em] text-ink-2 first:border-b-0 after:h-px after:flex-1 after:bg-line-strong" +
+          animate;
+        element.textContent = item.separator;
+        return element;
+      }
+      const { n, cluster, reExecuted } = item.tick;
+      element.className = "grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-[18px] gap-y-2.5 " +
+        `border-b border-line py-[7px] first:border-b-0${animate}`;
+      element.innerHTML = `
+        <span>tick ${esc(n)}${reExecuted ? " <em>re-executed</em>" : ""}</span>
+        <span class="flex items-center gap-2 text-ink-2">
+          <i class="${DOT}" style="background:${HUES[cluster] ?? "var(--color-ink-3)"}"></i>${esc(cluster)}
+        </span>
+        <span class="tabular-nums text-ink-3">1.0 s</span>`;
+      return element;
+    }));
+  }
+
+  /* ---------- wiring ---------- */
+
+  new ResizeObserver(measure).observe(ribbon);
+  poll();
+  setInterval(poll, POLL_MS);
+  setInterval(renderServed, AGE_MS);
+})();
+</script>
+</body>
+</html>

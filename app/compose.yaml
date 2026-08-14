@@ -1,0 +1,111 @@
+# The demo application, deployed outside both Kubernetes
+# clusters: it observes the namespace failover through
+# Temporal's public API and never takes part in it.
+#
+# `task down` removes the temporal-xdc network, and a network
+# with containers still attached cannot be removed, so
+# `task demo-down` comes first.
+#
+# Nothing here declares a startup order. Every component
+# retries its Temporal connection, so the stack may be started
+# before the clusters answer, and a container that waited for a
+# healthy cluster would never come up during the outage the
+# demo exists to show.
+#
+# The application services carry no healthcheck either: the
+# images ship no shell to probe with, and /healthz is a routing
+# predicate — false by design on the instance whose cluster is
+# passive — so a container health state derived from it would
+# report a perfectly healthy standby as unhealthy. Which
+# instance is serving is Traefik's active health check, in
+# traefik/dynamic.yaml.
+
+name: temporal-ha-demo
+
+# The network `task up` creates for the kind nodes. Each
+# component dials its own cluster at the address pinned on it,
+# which is not routable from the host.
+networks:
+  default:
+    name: temporal-xdc
+    external: true
+
+# One image per role, built once and run twice: the two
+# instances of each role run the same binary and differ only in
+# the cluster they are pointed at.
+x-frontend: &frontend
+  build:
+    context: .
+    target: frontend
+  image: temporal-ha-demo-frontend
+  restart: on-failure
+  expose:
+    - "8080"
+
+x-worker: &worker
+  build:
+    context: .
+    target: worker
+  image: temporal-ha-demo-worker
+  restart: on-failure
+
+services:
+  traefik:
+    image: traefik:v3.7.10
+    ports:
+      # The single entry point of the stack, on the loopback
+      # interface: nothing in it is authenticated.
+      - "127.0.0.1:8090:8080"
+    volumes:
+      - ./traefik/traefik.yaml:/etc/traefik/traefik.yaml:ro
+      - ./traefik/dynamic.yaml:/etc/traefik/dynamic/dynamic.yaml:ro
+
+  # 30723 is the NodePort of the client path, served by Traefik
+  # inside each cluster; 30733 belongs to XDC replication and
+  # carries no client traffic.
+  frontend-a:
+    <<: *frontend
+    environment:
+      INSTANCE_NAME: frontend-a
+      CLUSTER_NAME: cluster-a
+      TEMPORAL_ADDRESS: "10.99.0.101:30723"
+      TEMPORAL_NAMESPACE: demo
+      TASK_QUEUE: demo
+      # The peer is read over HTTP, application to application:
+      # a frontend holds exactly one Temporal connection, to
+      # its own cluster.
+      PEER_URL: http://frontend-b:8080
+      LISTEN_ADDR: ":8080"
+
+  frontend-b:
+    <<: *frontend
+    environment:
+      INSTANCE_NAME: frontend-b
+      CLUSTER_NAME: cluster-b
+      TEMPORAL_ADDRESS: "10.99.0.111:30723"
+      TEMPORAL_NAMESPACE: demo
+      TASK_QUEUE: demo
+      PEER_URL: http://frontend-a:8080
+      LISTEN_ADDR: ":8080"
+
+  # One worker per cluster, each polling its own Temporal cluster
+  # and nothing else: task-queue polls are never forwarded, so the
+  # worker on the passive side is handed no task and the one on
+  # the active side picks the work up on its own.
+  worker-a:
+    <<: *worker
+    environment:
+      INSTANCE_NAME: worker-a
+      CLUSTER_NAME: cluster-a
+      TEMPORAL_ADDRESS: "10.99.0.101:30723"
+      TEMPORAL_NAMESPACE: demo
+      TASK_QUEUE: demo
+
+  worker-b:
+    <<: *worker
+    environment:
+      INSTANCE_NAME: worker-b
+      CLUSTER_NAME: cluster-b
+      TEMPORAL_ADDRESS: "10.99.0.111:30723"
+      TEMPORAL_NAMESPACE: demo
+      TASK_QUEUE: demo

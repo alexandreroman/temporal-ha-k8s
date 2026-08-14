@@ -1,0 +1,34 @@
+# Traefik dynamic configuration: one service in front of the
+# two frontends, and the health check that decides which one
+# receives traffic.
+
+http:
+  routers:
+    demo:
+      # A single route: the page, its assets and /api/state are
+      # all served by the same binary.
+      rule: PathPrefix(`/`)
+      entryPoints:
+        - web
+      service: frontend
+
+  services:
+    frontend:
+      loadBalancer:
+        # Both instances are declared and the health check
+        # picks one: /healthz answers 200 only on the instance
+        # whose cluster is active, so a single server sits in
+        # the pool at any time and no HTTP request is ever
+        # spread across the two clusters.
+        servers:
+          - url: http://frontend-a:8080
+          - url: http://frontend-b:8080
+        healthCheck:
+          path: /healthz
+          # A namespace failover completes in about a second,
+          # and the switch is the whole point of the demo: a
+          # slower probe would put the load balancer, rather
+          # than the failover, on the critical path of what the
+          # screen shows.
+          interval: 1s
+          timeout: 500ms

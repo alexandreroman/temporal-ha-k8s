@@ -1,0 +1,60 @@
+version: "3"
+
+# The demo application: five containers run with Compose,
+# outside both clusters.
+#
+# This file is included from the root Taskfile with PROVIDER
+# and XDC_NETWORK passed in, so the stack runs on the same
+# container runtime as the clusters and joins the network they
+# are on.
+#
+# The stack holds addresses on that shared network, and a
+# network with containers attached cannot be removed, so
+# `task demo-down` has to run before `task down`.
+#
+# What each service is, and how Traefik picks the frontend it
+# serves, is in app/compose.yaml and app/traefik/.
+
+vars:
+  COMPOSE: "{{.PROVIDER}} compose --file {{.ROOT_DIR}}/app/compose.yaml"
+  # The port app/compose.yaml publishes for Traefik, which is
+  # the only one the stack exposes to the host.
+  DEMO_URL: http://127.0.0.1:8090
+
+tasks:
+  demo-up:
+    desc: Build and start the demo app (stop it with demo-down before task down)
+    silent: true
+    preconditions:
+      # The network is created by `task up` and joined here as
+      # an external one, so its absence means the clusters are
+      # not up rather than a missing piece of the demo.
+      - sh: "{{.PROVIDER}} network inspect {{.XDC_NETWORK}} >/dev/null 2>&1"
+        msg: >-
+          The {{.XDC_NETWORK}} network does not exist; run
+          `task up` first. The demo app attaches to the network
+          the clusters are on.
+    cmds:
+      # Detached and without --wait: the frontends start before
+      # the clusters answer and retry until they do, so there
+      # is no readiness worth blocking the shell on.
+      - "{{.COMPOSE}} up --build --detach"
+      - 'echo "demo  UI  {{.DEMO_URL}}"'
+
+  demo-down:
+    desc: Stop the demo app, which must happen before task down removes the shared network
+    cmds:
+      # --remove-orphans so a service renamed since the stack
+      # was started does not leave a container holding an
+      # address on the shared network.
+      - "{{.COMPOSE}} down --remove-orphans"
+
+  demo-logs:
+    desc: Follow the logs of the demo app
+    cmds:
+      - "{{.COMPOSE}} logs --follow"
+
+  demo-build:
+    desc: Rebuild the demo app images without starting the stack
+    cmds:
+      - "{{.COMPOSE}} build"
