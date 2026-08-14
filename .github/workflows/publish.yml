@@ -57,8 +57,8 @@ jobs:
           flux tag artifact
           oci://ghcr.io/${{ github.repository }}:${{ github.sha }}
           --tag stable
-      # One manual step this workflow cannot do for itself: the
-      # GHCR package is created private, and the clusters pull
-      # anonymously. It has to be made public by hand, once,
-      # in the package settings — until then a fresh clone can
-      # only bring the stack up with `task up-dev`.
+      # GHCR serves this package publicly, which is what lets
+      # the clusters resolve `stable` anonymously — no registry
+      # credential is ever part of the cluster configuration.
+      # Turning the package private would break `task up` for
+      # everyone but the holder of a token that can read it.

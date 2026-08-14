@@ -85,10 +85,10 @@ divergence from the declared state that a reconciler would
 undo.
 
 > [!NOTE]
-> `task up` pulls a published artifact, so it needs the GHCR
-> package to be public. To run the stack from a local
-> checkout instead, use `task up-dev` — see [Deploying your
-> own changes](#deploying-your-own-changes).
+> `task up` pulls the published artifact, so it reflects
+> `main`, not your working tree. To run the stack from a
+> local checkout instead, use `task up-dev` — see [Deploying
+> your own changes](#deploying-your-own-changes).
 
 Print the endpoints at any time:
 
