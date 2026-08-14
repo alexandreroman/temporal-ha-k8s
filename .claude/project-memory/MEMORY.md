@@ -38,7 +38,7 @@
 - [Global namespace deletion is per-cluster](references/project_global_namespace_deletion.md) — deletion does not replicate; both sides must be cleaned
 - [GitOps deployment, application code outside the artifact](references/project_scope.md) — Flux CD reconciles four layers from an OCI artifact; the app lives in `app/`
 - [Demo application](references/project_demo_app.md) — two frontends and two workers on Compose, behind Traefik; `/healthz` means "my cluster is active"
-- [A failover stalls the running execution](references/project_failover_stalls_execution.md) — clients keep being served; an in-flight workflow pauses 30-60s
+- [A failover stalls the running execution](references/project_failover_stalls_execution.md) — clients keep being served; an in-flight workflow pauses for tens of seconds
 - [OCI config artifact](references/project_oci_artifact.md) — public GHCR tag `stable`, or a local registry on the XDC network for dev
 - [Operations outside GitOps](references/project_gitops_boundary.md) — peering, namespace creation and failover stay imperative in Task
 - [Workers bind to one cluster, clients do not](references/project_worker_cluster_binding.md) — task-queue polls are never forwarded

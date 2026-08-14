@@ -55,6 +55,12 @@ func HeartbeatWorkflow(ctx workflow.Context, in State) (State, error) {
 
 // activityOptions keeps a tick short-lived and quick to resume.
 //
+// The start-to-close budget sits just above the second the tick sleeps. It
+// covers that sleep, since it runs from the moment a worker starts the
+// activity rather than from when it was scheduled. A tick a failover
+// interrupted is therefore rescheduled promptly, and the gap the ribbon draws
+// measures the failover instead of a timeout of our own choosing.
+//
 // Retries are unbounded with a flat one-second backoff. Unbounded, because a
 // tick interrupted by a failover has to resume on its own once a cluster is
 // active again. Flat, because an exponential backoff would have grown to
@@ -62,7 +68,7 @@ func HeartbeatWorkflow(ctx workflow.Context, in State) (State, error) {
 // far longer than the failover actually was.
 func activityOptions() workflow.ActivityOptions {
 	return workflow.ActivityOptions{
-		StartToCloseTimeout: 10 * time.Second,
+		StartToCloseTimeout: 2 * time.Second,
 		RetryPolicy: &temporal.RetryPolicy{
 			InitialInterval:    time.Second,
 			BackoffCoefficient: 1,

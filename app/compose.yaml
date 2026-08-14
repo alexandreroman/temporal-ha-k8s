@@ -3,8 +3,8 @@
 # Temporal's public API and never takes part in it.
 #
 # `task down` removes the temporal-xdc network, and a network
-# with containers still attached cannot be removed, so
-# `task demo-down` comes first.
+# with containers still attached cannot be removed, so it
+# stops this stack first.
 #
 # Nothing here declares a startup order. Every component
 # retries its Temporal connection, so the stack may be started

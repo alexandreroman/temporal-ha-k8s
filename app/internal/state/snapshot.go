@@ -37,8 +37,10 @@ const (
 )
 
 // RibbonWindow is how much of the recent past the ribbon holds, one slot per
-// second.
-const RibbonWindow = 120 * time.Second
+// second. It is the span the execution retains ticks for, because the gap
+// figures shown beside the ribbon are derived from those ticks: a second the
+// ribbon still draws has to be a second they still cover.
+const RibbonWindow = heartbeat.RetainedWindow
 
 // Snapshot is the whole state of the demo as one frontend sees it. It is the
 // body of GET /api/state and the only contract the page depends on.

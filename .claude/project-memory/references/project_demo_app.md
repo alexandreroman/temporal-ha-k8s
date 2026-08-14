@@ -57,8 +57,9 @@ part in it, so everything on screen is reachable by a third
 party through the public API. One connection per process and
 no side channel to the workers is what keeps that true.
 
-**How to apply:** `task demo-up` and `task demo-down`. Run
-`demo-down` before `task down` — the latter removes the
-`temporal-xdc` network, which fails while Compose containers
-are still attached. Adding a reading means adding a Temporal
-API call, never a channel between components.
+**How to apply:** `task demo-up` and `task demo-down`.
+`task down` stops the stack itself, before removing the
+`temporal-xdc` network — a network cannot be removed while
+Compose containers are attached to it. Adding a reading means
+adding a Temporal API call, never a channel between
+components.

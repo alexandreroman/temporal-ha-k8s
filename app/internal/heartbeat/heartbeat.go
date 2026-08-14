@@ -27,12 +27,22 @@ const (
 	// TicksPerRun bounds a single run's history before continue-as-new.
 	TicksPerRun = 300
 
-	// RetainedTicks is how many recent ticks the query payload carries.
-	RetainedTicks = 90
-
 	// TickDuration is the work one tick stands for. It sets the demo's
 	// resolution: the page draws one bar per second.
 	TickDuration = time.Second
+
+	// RetainedWindow is how much of the recent past the retained ticks span.
+	//
+	// The ribbon draws the same span and the gap figures beside it are derived
+	// from these ticks alone, so the two are one number: a gap still visible on
+	// the ribbon is a gap the headline above it still counts.
+	RetainedWindow = 120 * time.Second
+
+	// RetainedTicks is how many recent ticks the query payload carries. It
+	// covers RetainedWindow and one tick more, because a gap is the interval
+	// between two ticks: measuring the one at the oldest edge of the window
+	// takes the tick that precedes it.
+	RetainedTicks = int(RetainedWindow/TickDuration) + 1
 )
 
 // Tick records one execution of TickActivity.

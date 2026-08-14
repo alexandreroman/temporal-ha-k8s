@@ -337,6 +337,19 @@ func TestUpdateDerivesTheGapsFromTheExecution(t *testing.T) {
 	}
 }
 
+// TestRetainedTicksCoverTheRibbonWindow guards the tie between the two spans.
+// The gap figures come from the retained ticks alone, so a history shorter than
+// the ribbon would let a gap stay drawn on screen after the headline above it
+// had stopped counting it.
+func TestRetainedTicksCoverTheRibbonWindow(t *testing.T) {
+	t.Parallel()
+
+	covered := time.Duration(heartbeat.RetainedTicks) * heartbeat.TickDuration
+	if covered < state.RibbonWindow {
+		t.Errorf("the retained ticks span %s, want at least the %s the ribbon draws", covered, state.RibbonWindow)
+	}
+}
+
 func TestUpdateReportsNoGapWhileTheTicksFlow(t *testing.T) {
 	t.Parallel()
 

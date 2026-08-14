@@ -110,7 +110,8 @@ explicit address talks to it by default. `task info` also
 reports which cluster currently holds the namespace, read
 from whichever side answers.
 
-Tear everything down, including the shared network:
+Tear everything down — the demo application below, both
+clusters and the shared network:
 
 ```sh
 task down
@@ -218,11 +219,9 @@ missing when no tick was recorded. A cluster the page cannot
 read is drawn as *not observed* rather than as healthy — the
 screen never claims a reading it does not have.
 
-> [!IMPORTANT]
-> Run `task demo-down` before `task down`. Tearing the
-> clusters down removes the shared network, which fails
-> while the application's containers are still attached to
-> it.
+Stop the application on its own with `task demo-down`.
+`task down` stops it too, before removing the shared network
+its containers are attached to.
 
 What the application makes visible:
 
@@ -231,9 +230,10 @@ What the application makes visible:
   Temporal forwards the state-effecting APIs to the active
   cluster.
 - **It does interrupt the running execution.** The tick
-  counter stops for roughly 30 to 60 seconds across a
-  promotion, then resumes where it left off. No tick is
-  lost, and the ribbon draws the pause as a real gap.
+  counter stops for around fifteen seconds across a
+  promotion, and sometimes appreciably longer, then resumes
+  where it left off. No tick is lost, and the ribbon draws
+  the pause as a real gap.
 - **An unplanned failover replays a tick.** The last
   activity's completion may not have replicated, so the
   promoted cluster runs that tick a second time. The log

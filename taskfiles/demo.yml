@@ -10,7 +10,7 @@ version: "3"
 #
 # The stack holds addresses on that shared network, and a
 # network with containers attached cannot be removed, so
-# `task demo-down` has to run before `task down`.
+# `task down` stops the stack before it removes the network.
 #
 # What each service is, and how Traefik picks the frontend it
 # serves, is in app/compose.yaml and app/traefik/.
@@ -23,7 +23,7 @@ vars:
 
 tasks:
   demo-up:
-    desc: Build and start the demo app (stop it with demo-down before task down)
+    desc: Build and start the demo app on the network the clusters are on
     silent: true
     preconditions:
       # The network is created by `task up` and joined here as
@@ -42,12 +42,34 @@ tasks:
       - 'echo "demo  UI  {{.DEMO_URL}}"'
 
   demo-down:
-    desc: Stop the demo app, which must happen before task down removes the shared network
+    desc: Stop the demo app and release the addresses it holds on the shared network
     cmds:
       # --remove-orphans so a service renamed since the stack
       # was started does not leave a container holding an
       # address on the shared network.
       - "{{.COMPOSE}} down --remove-orphans"
+
+  demo-down-best-effort:
+    desc: Stop the demo app if a Compose provider is installed, without failing the caller
+    # What `task down` calls, so that tearing the clusters down
+    # also frees the shared network of the demo containers.
+    #
+    # Compose is a dependency of the demo alone: the runtime's
+    # `compose` subcommand may need a provider binary the
+    # machine does not have, and someone who never started the
+    # app must still be able to tear the clusters down. No
+    # provider means no stack to stop, hence a skip rather than
+    # a precondition.
+    status:
+      - "! {{.COMPOSE}} version >/dev/null 2>&1"
+    cmds:
+      # A stack that refuses to stop keeps its addresses on the
+      # shared network and makes `net-delete` fail further down,
+      # so it is reported — yet deleting the clusters is worth
+      # doing anyway, hence a message rather than an exit code.
+      - >-
+        {{.COMPOSE}} down --remove-orphans
+        || echo "[demo-down-best-effort] the demo app did not stop; the network may still be in use" >&2
 
   demo-logs:
     desc: Follow the logs of the demo app

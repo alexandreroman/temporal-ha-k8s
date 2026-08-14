@@ -252,15 +252,18 @@ tasks:
         --revision "$(git rev-parse --abbrev-ref HEAD)@sha1:$(git rev-parse HEAD)"
 
   down:
-    desc: Delete both clusters, the local registry and the shared network (run demo-down first)
+    desc: Stop the demo app and delete both clusters, the local registry and the shared network
     cmds:
+      # Best-effort, and first: the app holds addresses on the
+      # shared network removed at the end of this task, while
+      # Compose is a dependency of the demo alone — a machine
+      # without it still has clusters to tear down.
+      - task: demo-down-best-effort
       - task: a:delete
       - task: b:delete
       # Before net-delete: the registry holds an address on the
       # shared network, and a network with a container still
-      # attached cannot be removed. The demo app holds
-      # addresses on that network too, which is why
-      # `task demo-down` belongs before this task.
+      # attached cannot be removed.
       - task: registry-down
       - task: net-delete
 
