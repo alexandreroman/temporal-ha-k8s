@@ -12,12 +12,12 @@ The contents of `deploy/` are published as an OCI artifact
 and pulled by an `OCIRepository` in each cluster. Two
 sources exist:
 
-- **`oci://ghcr.io/alexandreroman/temporal-ha-k8s`**, tag
-  `stable`, the default. A GitHub Actions workflow pushes
-  the immutable `${GITHUB_SHA}` tag and moves `stable` onto
-  it. The GHCR package has to be public for a fresh clone
-  to deploy without credentials, which is a one-time manual
-  setting on the package.
+- **`oci://ghcr.io/alexandreroman/temporal-ha-k8s-config`**,
+  tag `stable`, the default. A GitHub Actions workflow
+  pushes the immutable `${GITHUB_SHA}` tag and moves
+  `stable` onto it. GHCR serves the package publicly, so a
+  fresh clone deploys with no credentials and none belongs
+  in the cluster configuration.
 - **A local `registry:3`** on the shared XDC container
   network at a pinned address, tag `dev`, reached through
   the `cluster-{a,b}-dev` bootstrap overlays. Those

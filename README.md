@@ -188,7 +188,7 @@ task lint           # yamllint over every YAML file
 ### Deploying your own changes
 
 `task up` pulls the config artifact published to
-`ghcr.io/alexandreroman/temporal-ha-k8s`, so a local edit
+`ghcr.io/alexandreroman/temporal-ha-k8s-config`, so a local edit
 under `deploy/` has no effect on it. To run the stack from
 your own checkout instead, use the dev loop, which publishes
 the artifact to a registry on the clusters' own network:

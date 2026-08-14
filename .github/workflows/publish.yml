@@ -43,7 +43,7 @@ jobs:
       - name: Push the deploy/ directory as an OCI artifact
         run: >-
           flux push artifact
-          oci://ghcr.io/${{ github.repository }}:${{ github.sha }}
+          oci://ghcr.io/${{ github.repository }}-config:${{ github.sha }}
           --path=./deploy
           --source=${{ github.repositoryUrl }}
           --revision=${{ github.ref_name }}@sha1:${{ github.sha }}
@@ -55,7 +55,7 @@ jobs:
       - name: Move the stable tag to the new artifact
         run: >-
           flux tag artifact
-          oci://ghcr.io/${{ github.repository }}:${{ github.sha }}
+          oci://ghcr.io/${{ github.repository }}-config:${{ github.sha }}
           --tag stable
       # GHCR serves this package publicly, which is what lets
       # the clusters resolve `stable` anonymously — no registry

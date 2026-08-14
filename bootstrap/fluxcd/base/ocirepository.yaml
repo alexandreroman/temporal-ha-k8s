@@ -12,7 +12,7 @@ metadata:
   namespace: flux-system
 spec:
   interval: 5m
-  url: oci://ghcr.io/alexandreroman/temporal-ha-k8s
+  url: oci://ghcr.io/alexandreroman/temporal-ha-k8s-config
   ref:
     # A floating tag is enough, and rolling out a change
     # needs no version bump here: source-controller

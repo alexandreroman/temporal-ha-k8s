@@ -236,7 +236,7 @@ tasks:
       # `HEAD` for the branch.
       - >-
         flux push artifact
-        oci://127.0.0.1:{{.XDC_REGISTRY_HOST_PORT}}/temporal-ha-k8s:dev
+        oci://127.0.0.1:{{.XDC_REGISTRY_HOST_PORT}}/temporal-ha-k8s-config:dev
         --path ./deploy
         --source "$(git config --get remote.origin.url || echo "file://$(git rev-parse --show-toplevel)")"
         --revision "$(git rev-parse --abbrev-ref HEAD)@sha1:$(git rev-parse HEAD)"

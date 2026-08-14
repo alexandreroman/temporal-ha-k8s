@@ -18,7 +18,7 @@ spec:
   # itself. The rejected option is a node-level registry
   # mirror, which does nothing here: this pull never goes
   # through containerd.
-  url: oci://10.99.0.5:5000/temporal-ha-k8s
+  url: oci://10.99.0.5:5000/temporal-ha-k8s-config
   ref:
     tag: dev
   # The local registry speaks plain HTTP, so there is no TLS
