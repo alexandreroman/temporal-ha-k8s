@@ -567,5 +567,13 @@ tasks:
 
   lint:
     desc: Lint every YAML file in the repository
+    preconditions:
+      # Linting is a repository check, not a deployment step. The
+      # message spells that out, so that someone who only ever
+      # runs `task up` does not go and install it.
+      - sh: command -v yamllint >/dev/null
+        msg: >-
+          yamllint is not installed; it is only needed to lint the
+          repository, not to run the stack.
     cmds:
       - yamllint .

@@ -67,6 +67,9 @@ Temporal Cloud's HA Namespaces. Four properties matter here:
 - [Flux CLI](https://fluxcd.io/flux/installation/) — only to
   publish a config artifact from a local checkout, see
   [Deploying your own changes](#deploying-your-own-changes)
+- [yamllint](https://github.com/adrienverge/yamllint) — only to
+  lint the YAML files in the repository, see `task lint` under
+  [Other tasks](#other-tasks)
 
 ## Getting Started
 
