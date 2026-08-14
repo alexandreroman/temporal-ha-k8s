@@ -10,8 +10,7 @@ type: project
 
 Two deliberate scope boundaries:
 
-- **No Flux CD / GitOps.** Unlike the sibling
-  `temporal-k8s` project, deployment is imperative:
+- **No Flux CD / GitOps.** Deployment is imperative:
   `helm upgrade --install` and `kubectl apply -k`, driven
   by `taskfiles/cluster.yml`. Chart versions are pinned in
   that Taskfile rather than in HelmRelease manifests.

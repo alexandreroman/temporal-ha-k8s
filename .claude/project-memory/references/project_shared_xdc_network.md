@@ -30,9 +30,9 @@ portable across Docker Desktop and Podman.
 so extra nodes bought nothing, and one node per cluster keeps
 the attach step a single command with no taint reasoning to
 carry. The cost is that the control-plane shares a node with
-the workload — acceptable here, and the reason this diverges
-from the sibling `temporal-k8s` project's rule never to place
-workloads on a control-plane.
+the workload — acceptable here, and a deliberate departure
+from the usual rule never to place workloads on a
+control-plane.
 
 Attachment happens **after** cluster creation, so the node
 has already registered with its address on kind's own network
