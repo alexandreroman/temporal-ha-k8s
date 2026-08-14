@@ -21,7 +21,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       # The only step in this project that needs the flux CLI:
       # building an OCI artifact is a build operation. Nothing
       # on the cluster side of `task up` uses it.
