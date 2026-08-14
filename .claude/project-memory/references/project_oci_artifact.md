@@ -18,11 +18,14 @@ sources exist:
   it. The GHCR package has to be public for a fresh clone
   to deploy without credentials, which is a one-time manual
   setting on the package.
-- **A local `registry:2`** on the shared XDC container
+- **A local `registry:3`** on the shared XDC container
   network at a pinned address, tag `dev`, reached through
   the `cluster-{a,b}-dev` bootstrap overlays. Those
   overlays patch the `OCIRepository` with `insecure: true`,
-  because the registry speaks plain HTTP.
+  because the registry speaks plain HTTP. The registry
+  image follows the major rather than an exact version: it
+  is a throwaway holding nothing that outlives the dev
+  loop, so no reproducibility claim rests on that pin.
 
 A mutable tag is sufficient in both cases: Flux re-resolves
 the tag and compares the **digest**, so republishing `dev`
