@@ -11,6 +11,11 @@ metadata:
   name: cluster-config
   namespace: flux-system
 data:
+  # Must match CLUSTER_B_NAME in the root Taskfile. This value
+  # is what reaches the server as currentClusterName, while
+  # `namespace-create` and `failover` name the cluster from
+  # the Taskfile side; a disagreement between the two is
+  # rejected as an invalid cluster name.
   cluster_name: cluster-b
   # Unique per cluster, and strictly below the group's
   # failoverVersionIncrement (10, declared in the shared

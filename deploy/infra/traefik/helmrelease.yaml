@@ -35,6 +35,10 @@ spec:
     crds: Skip
 
   values:
+    # No `global.sendAnonymousUsage` override here, deliberately: the
+    # chart already defaults it to false and only emits the flag when the
+    # value is truthy, so the rendered arguments are the same either way.
+
     # NodePort rather than LoadBalancer so traffic coming from the kind
     # extraPortMappings reaches Traefik on the node that owns the
     # mappings.
@@ -45,6 +49,15 @@ spec:
     ports:
       web:
         nodePort: 30080
+      # No TLS is terminated in this environment, and the kind port
+      # mappings publish nothing for it. Left exposed, the entrypoint takes
+      # a dynamically allocated NodePort out of the same range as 30733,
+      # which deploy/routing/service-frontend.yaml claims by number in a
+      # later layer — a collision there fails the tail of the dependsOn
+      # chain.
+      websecure:
+        expose:
+          default: false
       # Dedicated gRPC entrypoint for the Temporal frontend. Traefik
       # listens on 9233 internally and is exposed as NodePort 30723,
       # which kind maps to the host.
@@ -57,9 +70,18 @@ spec:
 
     # Route through the Kubernetes Gateway API (HTTPRoute / GRPCRoute)
     # rather than Traefik's own IngressRoute CRDs.
+    #
+    # The other two providers are switched off to match the CRD skip
+    # above: the traefik.io group is never registered on these clusters,
+    # so a provider watching it only logs list/watch failures that read
+    # like a broken deploy, and no Ingress object is ever created either.
     providers:
       kubernetesGateway:
         enabled: true
+      kubernetesCRD:
+        enabled: false
+      kubernetesIngress:
+        enabled: false
 
     # The chart-managed Gateway does not expose allowedRoutes.kinds in its
     # values, and this project needs a listener restricted to GRPCRoute.
@@ -76,6 +98,3 @@ spec:
         memory: 64Mi
       limits:
         memory: 192Mi
-
-    global:
-      sendAnonymousUsage: false

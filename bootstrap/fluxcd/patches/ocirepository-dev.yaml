@@ -18,6 +18,11 @@ spec:
   # itself. The rejected option is a node-level registry
   # mirror, which does nothing here: this pull never goes
   # through containerd.
+  #
+  # Host and port are the registry's pinned address on that
+  # network and the port it serves inside its container, both
+  # set by `registry-up` in the root Taskfile: this URL and
+  # that task have to agree.
   url: oci://10.99.0.5:5000/temporal-ha-k8s-config
   ref:
     tag: dev

@@ -1,6 +1,13 @@
-# First layer: the CRDs every layer below declares custom
-# resources against — the Gateway API routes, the CNPG
-# Cluster, the HelmRelease type itself.
+# First layer: the Gateway API types the routing layer
+# declares custom resources against — GatewayClass, Gateway,
+# HTTPRoute, GRPCRoute and the rest of the standard channel.
+#
+# The other two custom types this project uses come from
+# elsewhere: the CNPG `Cluster` CRD is a template of the
+# CloudNativePG chart, installed with it in the `infra`
+# layer, and the `HelmRelease` type is part of Flux's own
+# install.yaml, applied by taskfiles/cluster.yml before any
+# layer exists.
 #
 # `wait: true` so those layers only start once the API
 # server actually serves the types: a manifest applied

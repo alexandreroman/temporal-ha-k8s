@@ -160,12 +160,6 @@ spec:
         namespaces:
           create: false
 
-      # Leave `schema.useHelmHooks` at the chart default: the schema
-      # migration then runs as a pre-install hook, so the server pods start
-      # after the schema is ready. Setting it to false lets the servers race
-      # the migration; the chart's own "set false if using Flux" values
-      # comment is inaccurate.
-
       # The frontend validates the --cluster arguments of a namespace
       # create against an in-memory copy of the cluster metadata, refreshed
       # on this interval. At the 1-minute default, a peer just registered
@@ -203,6 +197,13 @@ spec:
             memory: 128Mi
           limits:
             memory: 512Mi
+
+    # No `schema` block here, deliberately: `schema.useHelmHooks` is a
+    # top-level chart key and its default is what this project wants — the
+    # migration runs as a pre-install hook, so the server pods start after
+    # the schema is ready. Setting it to false lets the servers race the
+    # migration; the chart's own "set false if using Flux" values comment
+    # is inaccurate.
 
     # The chart bundles no metrics stack of its own here; this project
     # keeps the focus on the failover path.

@@ -1,14 +1,17 @@
-# Second layer: the operators and the storage Temporal runs
-# on — CloudNativePG with its PostgreSQL cluster, and
-# Traefik as the Gateway API implementation.
+# Second layer: the two operators every layer below builds
+# on — CloudNativePG, and Traefik as the Gateway API
+# implementation.
 #
 # `wait: true` enforces two constraints at once. The
 # CloudNativePG operator's defaulting and validating
-# webhooks must be answering before its `Cluster` CR is
-# applied, or the CR is admitted without them; and
-# Temporal's schema job fails outright against a database
-# that is not accepting connections, so the `temporal`
-# layer must not start until PostgreSQL is Ready.
+# webhooks must be answering before the `temporal` layer
+# applies its `Cluster` CR, or the CR is admitted without
+# them; and Traefik must own its `GatewayClass` before the
+# `routing` layer binds a Gateway to it.
+#
+# The PostgreSQL instance is not part of this layer: it sits
+# with the Temporal release, and the race between the two is
+# handled there — see deploy/temporal/kustomization.yaml.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -24,6 +27,6 @@ spec:
   path: ./infra
   prune: true
   wait: true
-  # The operator install and PostgreSQL coming up happen in
-  # series, both pulling images on a cold node.
+  # Two Helm releases reconciling on a cold node, each
+  # pulling its images before anything reports Ready.
   timeout: 10m
