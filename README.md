@@ -102,8 +102,8 @@ task info
 
 | Cluster     | Web UI                  | gRPC frontend    |
 | ----------- | ----------------------- | ---------------- |
-| `cluster-a` | <http://localhost:8080> | `127.0.0.1:7233` |
-| `cluster-b` | <http://localhost:8081> | `127.0.0.1:7234` |
+| `cluster-a` | <http://127.0.0.1:8080> | `127.0.0.1:7233` |
+| `cluster-b` | <http://127.0.0.1:8081> | `127.0.0.1:7234` |
 
 `cluster-a` owns the standard port 7233, so a client with no
 explicit address talks to it by default. `task info` also
@@ -130,8 +130,9 @@ task demo-start
 ```
 
 List the namespace's workflows as each cluster sees them.
-The execution appears on both, even though only `cluster-a`
-is advancing it:
+The execution appears on both, and stays pending on both —
+its task queue has no worker, so no application code takes
+part in what you are seeing:
 
 ```sh
 task demo-list
@@ -216,8 +217,9 @@ A single durable execution supplies the data. It runs one
 activity per second, the ribbon draws one bar per second
 coloured by the cluster that executed it, and the bar is
 missing when no tick was recorded. A cluster the page cannot
-read is drawn as *not observed* rather than as healthy — the
-screen never claims a reading it does not have.
+read is drawn as *unknown*, with the reason beside it,
+rather than as healthy — the screen never claims a reading
+it does not have.
 
 Both the ribbon and the gap figures above it are read back
 from that execution, so a restarted application, or the other
@@ -274,6 +276,8 @@ task                # list every available task
 task clusters       # show the peers each side knows about
 task a:create       # build just cluster-a
 task a:delete       # delete just cluster-a
+task demo-logs      # follow the demo application's logs
+task demo-build     # rebuild the demo images without starting them
 task lint           # yamllint over every YAML file
 ```
 
@@ -317,15 +321,22 @@ cluster's own identity comes from the `cluster-config`
 ConfigMap in `bootstrap/fluxcd/cluster-a/` and
 `bootstrap/fluxcd/cluster-b/`, substituted into the Temporal
 values by Flux. Some of these are correctness constraints
-rather than preferences:
+rather than preferences.
 
-| Setting                    | Scope       | Constraint                                            |
-| -------------------------- | ----------- | ----------------------------------------------------- |
-| `numHistoryShards`         | shared      | Must match; a peer with a different count is rejected |
-| `failoverVersionIncrement` | shared      | Must match, and exceed every `initialFailoverVersion` |
-| `currentClusterName`       | per-cluster | The cluster's own name                                |
-| `masterClusterName`        | per-cluster | Must name the cluster itself, not its peer            |
-| `initialFailoverVersion`   | per-cluster | Must be **unique** per cluster (1 and 2)              |
+Shared, and identical on both clusters:
+
+| Setting                    | Constraint                                 |
+| -------------------------- | ------------------------------------------ |
+| `numHistoryShards`         | A peer with a different count is rejected  |
+| `failoverVersionIncrement` | Must exceed every `initialFailoverVersion` |
+
+Per-cluster:
+
+| Setting                  | Constraint                                 |
+| ------------------------ | ------------------------------------------ |
+| `currentClusterName`     | The cluster's own name                     |
+| `masterClusterName`      | Must name the cluster itself, not its peer |
+| `initialFailoverVersion` | Must be **unique** per cluster (1 and 2)   |
 
 `masterClusterName` is per-cluster because Temporal validates
 it against the cluster information loaded from that cluster's
@@ -384,13 +395,14 @@ Kubernetes resource: the Kind clusters, the shared network,
 the pinned node addresses, and the cross-cluster Temporal
 operations.
 
-| Module                  | Description                                                          |
-| ----------------------- | -------------------------------------------------------------------- |
-| `bootstrap/kind/`       | Kind topology, one file per cluster; they differ only in host ports   |
-| `bootstrap/fluxcd/`     | The artifact source and the four layer definitions, plus one overlay per cluster |
-| `deploy/`               | The config artifact: the four layers, byte-identical on both clusters |
-| `app/`                  | The demo application: two frontends, two workers and Traefik, on Compose |
-| `taskfiles/cluster.yml` | The single deployment procedure, included once per cluster            |
+| Module                  | Description                                      |
+| ----------------------- | ------------------------------------------------ |
+| `bootstrap/kind/`       | Kind topology; the two differ only in host ports |
+| `bootstrap/fluxcd/`     | Artifact source, layer definitions and overlays  |
+| `deploy/`               | Config artifact: four layers, identical on both  |
+| `app/`                  | Demo application: two frontends, two workers     |
+| `taskfiles/cluster.yml` | Single deployment procedure, once per cluster    |
+| `taskfiles/demo.yml`    | Compose lifecycle of the demo application        |
 
 ## Contributing
 

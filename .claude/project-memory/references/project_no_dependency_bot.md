@@ -10,7 +10,7 @@ type: project
 
 The project runs no automated dependency-update bot.
 Every pinned version is raised by hand, and they live in
-four places:
+the deployment tree and in the demo application:
 
 - one `chart.spec.version` per HelmRelease under `deploy/`
 - the Gateway API release URL in
@@ -19,6 +19,11 @@ four places:
   `deploy/temporal/cluster-postgresql.yaml`
 - `FLUX_VERSION` in `taskfiles/cluster.yml`, and the action
   version in `.github/workflows/publish.yml`
+- the demo application's own pins: `GO_VERSION`,
+  `TAILWIND_VERSION` and the distroless base tag in
+  `app/Dockerfile`, the Traefik image in `app/compose.yaml`,
+  the dev registry image in `Taskfile.yml`, and the module
+  dependencies in `app/go.mod`
 
 **Why:** the whole dependency surface is a handful of
 pinned versions a person reviews in one pass. A bot costs

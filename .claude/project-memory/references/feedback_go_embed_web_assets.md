@@ -11,21 +11,24 @@ type: feedback
 A `go:embed` pattern cannot contain `..`, so a file under
 `app/internal/web/` cannot embed `app/web/`. The declaration
 lives at the module root instead: `app/assets.go`, package
-`app`, `//go:embed all:web`. `internal/web` then roots a sub
+`app`. `internal/web` then roots a sub
 filesystem at `web/` with `fs.Sub`, so a request path maps
 straight onto a file name and no Go file is ever served.
 
 Two consequences:
 
-- `app/web/.gitkeep` must exist. `go build` fails when the
-  embedded directory is empty.
+- `app/web/` always holds `index.html`, so the pattern
+  always matches. `go build` fails on an embedded directory
+  that no file matches.
 - `app/web/static/app.css` is committed. Tailwind regenerates
   it during the image build, but `go:embed` needs the file
   present at build time, so a contributor running plain
   `go build` outside Docker needs it in the tree.
 
-The `all:` prefix means assets can be added under `app/web/`
-without editing any Go file.
+The pattern is an explicit allowlist of what the page
+requests, so the binary ships nothing the page never asks
+for. An asset added outside `app/web/static/` therefore has
+to be named in `app/assets.go` to be served at all.
 
 **Why:** the embed constraint is invisible until the build
 fails, and the failure message points at the pattern rather

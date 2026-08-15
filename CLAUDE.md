@@ -58,6 +58,9 @@ task down                    # tear everything down, demo app included
 - `taskfiles/cluster.yml` — the single deployment
   procedure, included twice with different vars
 - `taskfiles/demo.yml` — the demo app's Compose lifecycle
+- `.github/workflows/publish.yml` — pushes the OCI config
+  artifact to GHCR and moves the `stable` tag that `task up`
+  consumes
 
 ## Agents
 

@@ -34,5 +34,6 @@ being global and on `temporal operator namespace update
 share state at the storage layer contradicts the whole
 premise. Neither cluster is "the passive one" by
 configuration — that role is per-namespace, which is why
-`values-cluster-b.yaml` contains nothing marking it
-standby.
+`bootstrap/fluxcd/cluster-b/cluster-config.yaml` holds two
+keys, its name and its failover version, and nothing
+marking it standby.

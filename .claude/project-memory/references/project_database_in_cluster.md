@@ -9,8 +9,12 @@ type: project
 # Database in-cluster, one CNPG per cluster
 
 Each kind cluster runs its own CloudNativePG operator and
-its own single-instance PostgreSQL, both declared in
-`k8s/database.yaml` and applied identically to both sides.
+its own single-instance PostgreSQL. They sit in different
+Flux layers: the operator is
+`deploy/infra/cloudnative-pg/helmrelease.yaml`, the CNPG
+`Cluster` is `deploy/temporal/cluster-postgresql.yaml`. Both
+files are part of the shared artifact, so both sides get
+them identically.
 
 **Why:** topological realism. Each cluster is a
 self-contained region, and pods reach the database through

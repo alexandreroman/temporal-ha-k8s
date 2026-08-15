@@ -37,8 +37,8 @@ reachable from inside the cluster — `localhost` resolves to
 the pod. Putting the registry on the same network as the
 nodes, at a pinned address, is what makes one registry
 serve both clusters. The consequence is two addresses for
-one registry: the host pushes to `localhost`, the clusters
-pull from the network address. An OCI manifest does not
+one registry: the host pushes to `127.0.0.1:5001`, the
+clusters pull from `10.99.0.5:5000`. An OCI manifest does not
 embed the registry host and the repository path is the
 same, so this is sound.
 
