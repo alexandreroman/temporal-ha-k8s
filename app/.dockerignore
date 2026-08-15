@@ -10,6 +10,11 @@ traefik/
 # the host by a local Tailwind run never reaches the build.
 web/static/app.css
 
+# Documentation for contributors: no stage reads it, and the
+# binary embeds only what the page requests, so it is not
+# shipped either. web/app.css stays — it is Tailwind's input.
+web/README.md
+
 # Local build and test output.
 bin/
 dist/
