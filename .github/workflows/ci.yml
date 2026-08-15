@@ -1,0 +1,53 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# This workflow only reads the tree; publishing is publish.yml's
+# job and needs its own token scopes.
+permissions:
+  contents: read
+
+# A superseded run is checking a commit nobody will merge, so
+# cancelling it costs nothing — unlike publish.yml, where a
+# cancelled run can leave a tag behind.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # yamllint straight from the runner image, which ships it,
+      # rather than through `task lint`: that task is this one
+      # command plus a check that yamllint is installed, and
+      # installing Task to run it would be the longer way round.
+      # The rules come from .yamllint.yml, so both paths lint
+      # identically.
+      - run: yamllint .
+
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        # The Go module is the demo application; the rest of the
+        # repository is manifests, covered by the lint job.
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          # Read from the module rather than pinned again here,
+          # so a bump to go.mod cannot leave CI on another
+          # version.
+          go-version-file: app/go.mod
+      - run: go vet ./...
+      # -race because the frontends poll both clusters
+      # concurrently; -shuffle=on so no test comes to depend on
+      # the order it runs in; -count=1 so a cached result never
+      # stands in for an actual run.
+      - run: go test -race -shuffle=on -count=1 ./...

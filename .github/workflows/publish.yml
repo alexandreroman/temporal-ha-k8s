@@ -17,6 +17,20 @@ permissions:
   contents: read
   packages: write
 
+# One publish at a time. Each run pushes its own immutable SHA
+# tag and then moves `stable` onto it; with two runs in flight
+# nothing orders that second step, so the older commit can end
+# up owning `stable` and both clusters converge on it with no
+# failed workflow to show for it.
+#
+# Superseded runs are queued rather than cancelled, on purpose:
+# a run cancelled between its two steps leaves a SHA tag behind
+# that `stable` never points at, and the ordering problem above
+# is what serialising already solves.
+concurrency:
+  group: publish-stable
+  cancel-in-progress: false
+
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -40,25 +54,35 @@ jobs:
       # what `flux get sources oci` reports on a running
       # cluster — without them there is no way back from a
       # deployed digest to the commit that produced it.
+      #
+      # The expressions go through the environment rather than
+      # into the command line: an expression is substituted
+      # before the shell parses anything, and under
+      # workflow_dispatch the ref name is chosen by whoever
+      # dispatches the run — Git accepts `;`, `$`, backticks and
+      # `|` in a branch name.
       - name: Push the deploy/ directory as an OCI artifact
+        env:
+          ARTIFACT: oci://ghcr.io/${{ github.repository }}-config:${{ github.sha }}
+          SOURCE_URL: ${{ github.repositoryUrl }}
+          REVISION: ${{ github.ref_name }}@sha1:${{ github.sha }}
         run: >-
-          flux push artifact
-          oci://ghcr.io/${{ github.repository }}-config:${{ github.sha }}
+          flux push artifact "$ARTIFACT"
           --path=./deploy
-          --source=${{ github.repositoryUrl }}
-          --revision=${{ github.ref_name }}@sha1:${{ github.sha }}
+          --source="$SOURCE_URL"
+          --revision="$REVISION"
       # `stable` is only a moving pointer to one of those
       # immutable tags, and it is what both clusters track:
       # source-controller re-resolves it every 5m and notices
       # the digest changed. So this line, not the push above, is
       # what actually rolls a change out.
-      - name: Move the stable tag to the new artifact
-        run: >-
-          flux tag artifact
-          oci://ghcr.io/${{ github.repository }}-config:${{ github.sha }}
-          --tag stable
+      #
       # GHCR serves this package publicly, which is what lets
       # the clusters resolve `stable` anonymously — no registry
       # credential is ever part of the cluster configuration.
       # Turning the package private would break `task up` for
       # everyone but the holder of a token that can read it.
+      - name: Move the stable tag to the new artifact
+        env:
+          ARTIFACT: oci://ghcr.io/${{ github.repository }}-config:${{ github.sha }}
+        run: flux tag artifact "$ARTIFACT" --tag stable
