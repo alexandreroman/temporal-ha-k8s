@@ -36,7 +36,7 @@ var (
 func observation(at time.Time, active string, tick int, tickCluster string) temporalx.Observation {
 	return temporalx.Observation{
 		At:        at,
-		Info:      temporalx.ClusterInfo{Name: active, FailoverVersionIncrement: failoverIncrement},
+		Info:      temporalx.ClusterInfo{FailoverVersionIncrement: failoverIncrement},
 		Namespace: temporalx.NamespaceState{ActiveCluster: active, FailoverVersion: 11},
 		Clusters:  group,
 		Pollers:   []temporalx.Poller{{Identity: "worker-a", LastSeen: at.Add(-300 * time.Millisecond)}},
@@ -98,11 +98,12 @@ func TestUpdateFillsTheLocalCard(t *testing.T) {
 	if !local.IsHistorySource {
 		t.Error("local card is not the history source, want it to be: version 11 belongs to cluster-a")
 	}
-	if local.HistoryBehindMs != 400 {
-		t.Errorf("history behind = %dms, want 400", local.HistoryBehindMs)
+	if local.HistoryBehindMs == nil || *local.HistoryBehindMs != 400 {
+		t.Errorf("history behind = %v, want 400ms", local.HistoryBehindMs)
 	}
-	if !local.PeerConnectionEnabled || !local.PeerReplicationEnabled {
-		t.Error("the peer link reads as disabled, want it enabled")
+	if !local.PeerLinkKnown || !local.PeerConnectionEnabled || !local.PeerReplicationEnabled {
+		t.Errorf("peer link known = %v, connection %v, replication %v, want all three true",
+			local.PeerLinkKnown, local.PeerConnectionEnabled, local.PeerReplicationEnabled)
 	}
 	if local.ClientCall.Outcome != state.OutcomeServedHere || local.ClientCall.LatencyMs != 11 {
 		t.Errorf("client call = %+v, want %q at 11ms", local.ClientCall, state.OutcomeServedHere)
@@ -225,6 +226,16 @@ func TestUpdateReportsTheMeasuredClientCall(t *testing.T) {
 			namespaceErr: errors.New("connection refused"),
 			want:         state.OutcomeRefused,
 		},
+		{
+			// Nothing in a query response names the cluster that answered it, so
+			// a success with no active cluster to compare against fits neither
+			// shape: the cluster may well have served the call itself.
+			name:         "the query answers while the namespace goes unread",
+			active:       clusterA,
+			reading:      temporalx.QueryReading{Latency: time.Millisecond},
+			namespaceErr: errors.New("context deadline exceeded"),
+			want:         "",
+		},
 	}
 
 	for _, tt := range tests {
@@ -241,8 +252,10 @@ func TestUpdateReportsTheMeasuredClientCall(t *testing.T) {
 			if local.ClientCall.Outcome != tt.want {
 				t.Errorf("outcome = %q, want %q", local.ClientCall.Outcome, tt.want)
 			}
-			if tt.reading.Err != nil && local.ClientCall.Detail == "" {
-				t.Error("a failed call carries no detail, want the error reported")
+			// A call that names no outcome owes the reader a reason, exactly as a
+			// failed one owes the error.
+			if (tt.want == "" || tt.reading.Err != nil) && local.ClientCall.Detail == "" {
+				t.Error("the call carries no detail, want the reason reported")
 			}
 		})
 	}
@@ -270,6 +283,70 @@ func TestUpdateReportsAnUnreachableLocalCluster(t *testing.T) {
 	}
 	if local.FailoverVersion != nil {
 		t.Errorf("failover version = %d, want none: the namespace was not read", *local.FailoverVersion)
+	}
+}
+
+// TestUpdateLeavesTheUnreadPeerLinkUnknown covers a cluster listing that failed
+// on its own: every other read came back, so the card stays reachable and must
+// not report the replication as switched off.
+func TestUpdateLeavesTheUnreadPeerLinkUnknown(t *testing.T) {
+	t.Parallel()
+
+	obs := observation(epoch, clusterA, 1, clusterA)
+	obs.Clusters = nil
+	obs.ClustersErr = errors.New("context deadline exceeded")
+
+	local := cardFor(t, state.NewBuilder("frontend-a", clusterA, "demo").Update(obs, nil), clusterA)
+
+	if !local.Reachable {
+		t.Error("the local card reads as unreachable, want it reachable: the namespace answered")
+	}
+	if local.PeerLinkKnown {
+		t.Error("the local card claims to know its peer link, want it reported as unknown")
+	}
+	if local.PeerConnectionEnabled || local.PeerReplicationEnabled {
+		t.Errorf("peer link = connection %v, replication %v, want both left unset with the link unknown",
+			local.PeerConnectionEnabled, local.PeerReplicationEnabled)
+	}
+}
+
+// TestUpdateKeepsThePeerLinkThroughAFailedListing pins the same rule the version
+// arithmetic relies on: group membership holds for a cluster's whole life, so
+// the last successful listing answers a cycle whose own listing failed.
+func TestUpdateKeepsThePeerLinkThroughAFailedListing(t *testing.T) {
+	t.Parallel()
+
+	b := state.NewBuilder("frontend-a", clusterA, "demo")
+	b.Update(observation(epoch, clusterA, 1, clusterA), nil)
+
+	obs := observation(epoch.Add(time.Second), clusterA, 2, clusterA)
+	obs.Clusters = nil
+	obs.ClustersErr = errors.New("context deadline exceeded")
+
+	local := cardFor(t, b.Update(obs, nil), clusterA)
+	if !local.PeerLinkKnown || !local.PeerConnectionEnabled || !local.PeerReplicationEnabled {
+		t.Errorf("peer link known = %v, connection %v, replication %v, want the membership already listed",
+			local.PeerLinkKnown, local.PeerConnectionEnabled, local.PeerReplicationEnabled)
+	}
+}
+
+// TestUpdateLeavesTheUnreadHistoryUnknown covers the read that fails routinely:
+// an execution with no history yet answers it with an error, and a zero on the
+// card would be the freshest figure it can show.
+func TestUpdateLeavesTheUnreadHistoryUnknown(t *testing.T) {
+	t.Parallel()
+
+	obs := observation(epoch, clusterA, 1, clusterA)
+	obs.History = temporalx.HistoryTail{}
+	obs.HistoryErr = errors.New("the history of heartbeat is empty")
+
+	local := cardFor(t, state.NewBuilder("frontend-a", clusterA, "demo").Update(obs, nil), clusterA)
+
+	if local.HistoryBehindMs != nil {
+		t.Errorf("history behind = %dms, want none: the history was not read", *local.HistoryBehindMs)
+	}
+	if local.IsHistorySource {
+		t.Error("the card names itself the history source, want no claim: the history was not read")
 	}
 }
 
@@ -620,8 +697,8 @@ func TestSnapshotJSONNames(t *testing.T) {
 	}
 	wantCluster := []string{
 		"name", "role", "reachable", "failoverVersion", "historyBehindMs", "isHistorySource",
-		"peerConnectionEnabled", "peerReplicationEnabled", "clientCall", "pollersKnown",
-		"pollers", "ticksPerMin",
+		"peerLinkKnown", "peerConnectionEnabled", "peerReplicationEnabled", "clientCall",
+		"pollersKnown", "pollers", "ticksPerMin",
 	}
 	assertKeys(t, "cluster card", clusters[0], wantCluster)
 }

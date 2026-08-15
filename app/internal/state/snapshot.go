@@ -139,14 +139,21 @@ type Cluster struct {
 	FailoverVersion *int64 `json:"failoverVersion"`
 
 	// HistoryBehindMs is the age of the newest heartbeat event this cluster
-	// holds. It is history freshness, measured the way any observer would
-	// measure it, and deliberately not called a replication lag: no API reports
-	// one.
-	HistoryBehindMs int64 `json:"historyBehindMs"`
+	// holds, and nil when the history read did not come back — a zero there
+	// would read as the freshest copy possible, which is what an execution with
+	// no history yet would otherwise report. It is history freshness, measured
+	// the way any observer would measure it, and deliberately not called a
+	// replication lag: no API reports one.
+	HistoryBehindMs *int64 `json:"historyBehindMs"`
 
 	// IsHistorySource reports that this cluster wrote the newest event it holds.
 	IsHistorySource bool `json:"isHistorySource"`
 
+	// PeerLinkKnown separates a link this frontend resolved from one it could
+	// not. The cluster listing is a read of its own, so a cluster that answers
+	// everything else can still leave the link unread, and the two flags below
+	// are only claims when this one is true.
+	PeerLinkKnown          bool `json:"peerLinkKnown"`
 	PeerConnectionEnabled  bool `json:"peerConnectionEnabled"`
 	PeerReplicationEnabled bool `json:"peerReplicationEnabled"`
 

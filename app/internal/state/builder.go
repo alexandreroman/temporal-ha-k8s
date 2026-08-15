@@ -339,11 +339,13 @@ func (b *Builder) localCard(obs temporalx.Observation, now time.Time, active str
 		card.FailoverVersion = &version
 	}
 	if obs.HistoryErr == nil {
-		card.HistoryBehindMs = max(now.Sub(obs.History.EventAt).Milliseconds(), 0)
+		behind := max(now.Sub(obs.History.EventAt).Milliseconds(), 0)
+		card.HistoryBehindMs = &behind
 		source := temporalx.ClusterForVersion(obs.History.Version, b.info.FailoverVersionIncrement, b.clusters)
 		card.IsHistorySource = source != "" && source == b.cluster
 	}
-	if link, ok := peerLink(obs.Clusters, b.cluster); ok {
+	if link, ok := peerLink(b.clusters, b.cluster); ok {
+		card.PeerLinkKnown = true
 		card.PeerConnectionEnabled = link.ConnectionEnabled
 		card.PeerReplicationEnabled = link.ReplicationEnabled
 	}
@@ -397,7 +399,8 @@ func peerCard(peer *Snapshot, name string) Cluster {
 // A query is the one request Temporal forwards to the active cluster, so its
 // own result decides what the card reports. The active cluster's name only
 // separates the two shapes of success, because nothing in a query response
-// names the cluster that answered it.
+// names the cluster that answered it — so a success with no active cluster to
+// compare against is a call whose shape nobody measured.
 //
 // The failures are told apart by what else this cluster answered:
 // OutcomeForwardFailed names a cluster that took the call and could not relay
@@ -406,6 +409,10 @@ func peerCard(peer *Snapshot, name string) Cluster {
 func clientCallOf(reading temporalx.QueryReading, active, cluster string, reachable bool) ClientCall {
 	call := ClientCall{LatencyMs: reading.Latency.Milliseconds()}
 	switch {
+	case reading.Err == nil && active == "":
+		// The namespace read is what names the active cluster, so without it the
+		// call fits neither shape of success and the card claims neither.
+		call.Detail = "the namespace was not read"
 	case reading.Err == nil && active == cluster:
 		call.Outcome = OutcomeServedHere
 	case reading.Err == nil:

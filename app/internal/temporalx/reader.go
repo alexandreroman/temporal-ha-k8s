@@ -119,11 +119,7 @@ func (r *Reader) clusterInfo(ctx context.Context) (ClusterInfo, error) {
 	if err != nil {
 		return ClusterInfo{}, fmt.Errorf("get cluster info: %w", err)
 	}
-	info := ClusterInfo{
-		Name:                     resp.GetClusterName(),
-		InitialFailoverVersion:   resp.GetInitialFailoverVersion(),
-		FailoverVersionIncrement: resp.GetFailoverVersionIncrement(),
-	}
+	info := ClusterInfo{FailoverVersionIncrement: resp.GetFailoverVersionIncrement()}
 
 	r.mu.Lock()
 	r.info, r.infoRead = info, true

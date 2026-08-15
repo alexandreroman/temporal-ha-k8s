@@ -14,12 +14,11 @@ import (
 	sdklog "go.temporal.io/sdk/log"
 )
 
-// ClusterInfo is the identity a cluster publishes about itself. These constants
-// hold for the life of a cluster, which is what makes the version arithmetic
-// below stable.
+// ClusterInfo is what a cluster publishes about the replication group it
+// belongs to. The increment is shared by every cluster of the group and holds
+// for their whole life, which is what makes the version arithmetic below
+// stable.
 type ClusterInfo struct {
-	Name                     string
-	InitialFailoverVersion   int64
 	FailoverVersionIncrement int64
 }
 

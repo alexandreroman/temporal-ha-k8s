@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -58,15 +59,25 @@ func run() error {
 		peerReads:    readLog{subject: "the peer read"},
 	}
 
-	// The poll loop owns the heartbeat: it starts one as soon as the cluster
-	// reports none running, so a frontend booted against a cluster that is down
-	// keeps serving its page and starts the execution once the cluster answers.
-	go f.poll(ctx)
-
 	handler, err := web.NewServer(f.builder.Latest, f.serveTraffic)
 	if err != nil {
 		return err
 	}
+
+	// The poll loop owns the heartbeat: it starts one as soon as the cluster
+	// reports none running, so a frontend booted against a cluster that is down
+	// keeps serving its page and starts the execution once the cluster answers.
+	pollCtx, stopPolling := context.WithCancel(ctx)
+	var polling sync.WaitGroup
+	polling.Go(func() { f.poll(pollCtx) })
+
+	// The loop is stopped and waited for before the deferred Close runs, so the
+	// Temporal client outlives the gRPC calls a cycle still has in flight.
+	defer func() {
+		stopPolling()
+		polling.Wait()
+	}()
+
 	return serve(ctx, cfg.ListenAddr, handler)
 }
 

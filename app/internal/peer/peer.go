@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -24,6 +25,11 @@ const (
 	// healthTimeout is shorter still: the load balancer probes every second and
 	// a health answer that arrives late is an unhealthy answer.
 	healthTimeout = 300 * time.Millisecond
+
+	// drainLimit bounds the read that hands a connection back to the idle pool.
+	// A peer answering more than this is not answering the contract, so its
+	// connection is worth dropping rather than reading to the end.
+	drainLimit = 1 << 20
 )
 
 // Client talks to one peer frontend.
@@ -52,7 +58,7 @@ func (c *Client) State(ctx context.Context) (*state.Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer drainAndClose(resp.Body)
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("peer answered %s on /api/state", resp.Status)
@@ -74,12 +80,20 @@ func (c *Client) Health(ctx context.Context) state.PeerHealth {
 	if err != nil {
 		return state.PeerUnknown
 	}
-	defer resp.Body.Close()
+	defer drainAndClose(resp.Body)
 
 	if resp.StatusCode == http.StatusOK {
 		return state.PeerServing
 	}
 	return state.PeerStandby
+}
+
+// drainAndClose hands the connection back to the transport's idle pool, which
+// only takes a body that reached EOF. A body left unread costs a fresh
+// handshake on the next call, and the health probe makes one every second.
+func drainAndClose(body io.ReadCloser) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(body, drainLimit))
+	body.Close()
 }
 
 func (c *Client) get(ctx context.Context, path string) (*http.Response, error) {

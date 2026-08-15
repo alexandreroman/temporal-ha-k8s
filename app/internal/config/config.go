@@ -29,30 +29,32 @@ type Frontend struct {
 // LoadCommon reads the variables every process shares.
 func LoadCommon() (Common, error) {
 	var l loader
-	cfg := Common{
+	cfg := readCommon(&l)
+	return cfg, l.err()
+}
+
+// LoadFrontend reads the frontend's variables on top of the shared ones. Both
+// sets go through one loader, so a container missing variables from either set
+// is told about all of them at once.
+func LoadFrontend() (Frontend, error) {
+	var l loader
+	cfg := Frontend{
+		Common:     readCommon(&l),
+		ListenAddr: l.orDefault("LISTEN_ADDR", ":8080"),
+		PeerURL:    l.required("PEER_URL"),
+	}
+	return cfg, l.err()
+}
+
+// readCommon reads the shared variables through a loader the caller owns.
+func readCommon(l *loader) Common {
+	return Common{
 		InstanceName: l.required("INSTANCE_NAME"),
 		ClusterName:  l.required("CLUSTER_NAME"),
 		Address:      l.required("TEMPORAL_ADDRESS"),
 		Namespace:    l.orDefault("TEMPORAL_NAMESPACE", "demo"),
 		TaskQueue:    l.orDefault("TASK_QUEUE", "demo"),
 	}
-	return cfg, l.err()
-}
-
-// LoadFrontend reads the frontend's variables on top of the shared ones.
-func LoadFrontend() (Frontend, error) {
-	common, err := LoadCommon()
-	if err != nil {
-		return Frontend{}, err
-	}
-
-	var l loader
-	cfg := Frontend{
-		Common:     common,
-		ListenAddr: l.orDefault("LISTEN_ADDR", ":8080"),
-		PeerURL:    l.required("PEER_URL"),
-	}
-	return cfg, l.err()
 }
 
 // loader gathers every unset required variable, so a misconfigured container
