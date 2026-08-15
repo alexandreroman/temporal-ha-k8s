@@ -45,6 +45,11 @@ jobs:
           # so a bump to go.mod cannot leave CI on another
           # version.
           go-version-file: app/go.mod
+          # The module cache keys off this file, and the action
+          # resolves the path from the workspace root: the job's
+          # working-directory governs `run:` steps only, so the
+          # `app/` prefix is what makes the cache hit.
+          cache-dependency-path: app/go.sum
       - run: go vet ./...
       # -race because the frontends poll both clusters
       # concurrently; -shuffle=on so no test comes to depend on
