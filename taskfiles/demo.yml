@@ -3,10 +3,12 @@ version: "3"
 # The demo application: five containers run with Compose,
 # outside both clusters.
 #
-# This file is included from the root Taskfile with PROVIDER
-# and XDC_NETWORK passed in, so the stack runs on the same
+# This file is included from the root Taskfile, whose
+# `includes:` block owns the full list of vars it supplies:
+# PROVIDER and XDC_NETWORK, so the stack runs on the same
 # container runtime as the clusters and joins the network they
-# are on.
+# are on, plus the NAMESPACE and the two cluster addresses
+# `demo-reset` acts on.
 #
 # The stack holds addresses on that shared network, and a
 # network with containers attached cannot be removed, so
@@ -50,8 +52,7 @@ tasks:
       - "{{.COMPOSE}} down --remove-orphans"
 
   demo-down-best-effort:
-    desc: Stop the demo app if a Compose provider is installed, without failing the caller
-    # What `task down` calls, so that tearing the clusters down
+    # A step of `task down`, so that tearing the clusters down
     # also frees the shared network of the demo containers.
     #
     # Compose is a dependency of the demo alone: the runtime's
@@ -60,6 +61,11 @@ tasks:
     # app must still be able to tear the clusters down. No
     # provider means no stack to stop, hence a skip rather than
     # a precondition.
+    #
+    # Internal, because stopping the app on its own is what
+    # `demo-down` is for, and this variant swallows the failure
+    # a user running it directly would want to see.
+    internal: true
     status:
       - "! {{.COMPOSE}} version >/dev/null 2>&1"
     cmds:

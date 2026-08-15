@@ -26,6 +26,17 @@ vars:
   # repeating what the includes below already say.
   CLUSTER_A_KIND_NAME: temporal-a
   CLUSTER_B_KIND_NAME: temporal-b
+  # Temporal cluster names, as the XDC group knows them. Every
+  # task naming a cluster — namespace creation, failover,
+  # status — reads them from here, because the same two strings
+  # are also spelled out as `cluster_name` in
+  # bootstrap/fluxcd/cluster-{a,b}/cluster-config.yaml, which
+  # is what the server takes as its currentClusterName. A name
+  # that disagrees between the two sides is rejected as an
+  # invalid cluster name, an error that reads like a
+  # convergence problem and is not one.
+  CLUSTER_A_NAME: cluster-a
+  CLUSTER_B_NAME: cluster-b
 
   # Local OCI registry for the dev loop, holding the artifact
   # built from deploy/ before it is published to GHCR.
@@ -35,6 +46,11 @@ vars:
   # artifact from *inside* each cluster: a registry reachable
   # only on the host would be invisible to it.
   XDC_REGISTRY_NAME: temporal-xdc-registry
+  # The address the clusters pull from, written out again as
+  # the OCIRepository URL in
+  # bootstrap/fluxcd/patches/ocirepository-dev.yaml together
+  # with the container-side port below: that URL and these two
+  # values have to agree.
   XDC_REGISTRY_IP: 10.99.0.5
   # Host side only: the registry serves 5000 inside its
   # container, and that is the port the clusters reach it on at
@@ -86,7 +102,7 @@ includes:
   a:
     taskfile: ./taskfiles/cluster.yml
     vars:
-      CLUSTER: cluster-a
+      CLUSTER: "{{.CLUSTER_A_NAME}}"
       KIND_CLUSTER: "{{.CLUSTER_A_KIND_NAME}}"
       KIND_CONFIG: cluster-a.yaml
       XDC_IP: "{{.CLUSTER_A_XDC_IP}}"
@@ -97,7 +113,7 @@ includes:
   b:
     taskfile: ./taskfiles/cluster.yml
     vars:
-      CLUSTER: cluster-b
+      CLUSTER: "{{.CLUSTER_B_NAME}}"
       KIND_CLUSTER: "{{.CLUSTER_B_KIND_NAME}}"
       KIND_CONFIG: cluster-b.yaml
       XDC_IP: "{{.CLUSTER_B_XDC_IP}}"
@@ -161,6 +177,12 @@ tasks:
   dev-sync:
     desc: Re-push the dev artifact and make both clusters pull it at once
     cmds:
+      # The registry is a container, so it does not survive a
+      # reboot or a `podman machine stop` while the clusters
+      # do. Ensuring it here costs nothing on the iteration
+      # this task is written for, and is what keeps the first
+      # sync of a session from pushing into a dead endpoint.
+      - task: registry-up
       - task: artifact-push
       # The reconcile.fluxcd.io/requestedAt annotation asks
       # source-controller to fetch immediately, which is all
@@ -192,10 +214,18 @@ tasks:
   registry-up:
     desc: Start the local OCI registry the dev loop pushes to
     # Idempotent like every other step of `up-dev`: a registry
-    # left running from an earlier session is the desired end
-    # state.
+    # left *running* from an earlier session is the desired end
+    # state, and nothing less is — `container inspect` answers
+    # for an exited container too, so the filter asks for the
+    # running state instead. Filters rather than a `--format`
+    # query, because Podman 6 rejects the Go template that
+    # would otherwise express this.
     status:
-      - "{{.PROVIDER}} container inspect {{.XDC_REGISTRY_NAME}} >/dev/null 2>&1"
+      - >-
+        {{.PROVIDER}} ps
+        --filter 'name=^{{.XDC_REGISTRY_NAME}}$'
+        --filter status=running
+        --quiet | grep -q .
     cmds:
       # Two addresses for one registry, on purpose: the host
       # pushes to the port published on 127.0.0.1, while
@@ -209,8 +239,19 @@ tasks:
       # an unauthenticated plain-HTTP registry has no business
       # being reachable from the local network.
       #
+      # The container-side port the clusters reach the registry on
+      # at XDC_REGISTRY_IP, and the other half of the OCIRepository
+      # URL in bootstrap/fluxcd/patches/ocirepository-dev.yaml.
+      #
       # A throwaway holding the dev artifact for the dev loop, with
       # no state outliving `task down`: tracking the major is enough.
+      #
+      # An exited registry from an earlier session still owns the
+      # name, and `run` would refuse it. Removing first is what
+      # makes this task converge from either state; `|| true`
+      # because there is usually nothing to remove, and that is
+      # success, not a missing container.
+      - "{{.PROVIDER}} rm -f {{.XDC_REGISTRY_NAME}} || true"
       - >-
         {{.PROVIDER}} run -d
         --name {{.XDC_REGISTRY_NAME}}
@@ -305,8 +346,8 @@ tasks:
           echo "[xdc-ready] $peer_name never answered on $peer_ip:{{.XDC_NODE_PORT}}" >&2
           return 1
         }
-        wait_for_peer {{.CLUSTER_A_KIND_NAME}}-control-plane {{.CLUSTER_B_XDC_IP}} cluster-b || exit 1
-        wait_for_peer {{.CLUSTER_B_KIND_NAME}}-control-plane {{.CLUSTER_A_XDC_IP}} cluster-a || exit 1
+        wait_for_peer {{.CLUSTER_A_KIND_NAME}}-control-plane {{.CLUSTER_B_XDC_IP}} {{.CLUSTER_B_NAME}} || exit 1
+        wait_for_peer {{.CLUSTER_B_KIND_NAME}}-control-plane {{.CLUSTER_A_XDC_IP}} {{.CLUSTER_A_NAME}} || exit 1
 
   xdc-connect:
     desc: Register each cluster as the other's replication peer
@@ -375,9 +416,9 @@ tasks:
             --address {{.CLUSTER_A_ADDRESS}} \
             --namespace {{.NAMESPACE}} \
             --global \
-            --cluster cluster-a \
-            --cluster cluster-b \
-            --active-cluster cluster-a \
+            --cluster {{.CLUSTER_A_NAME}} \
+            --cluster {{.CLUSTER_B_NAME}} \
+            --active-cluster {{.CLUSTER_A_NAME}} \
             --retention {{.RETENTION}} 2>&1); then
             echo "$output"
             exit 0
@@ -414,16 +455,16 @@ tasks:
           if temporal operator namespace describe \
             --address {{.CLUSTER_B_ADDRESS}} \
             --namespace {{.NAMESPACE}} >/dev/null 2>&1; then
-            echo "[namespace-create] cluster-b sees namespace {{.NAMESPACE}}"
+            echo "[namespace-create] {{.CLUSTER_B_NAME}} sees namespace {{.NAMESPACE}}"
             exit 0
           fi
-          echo "[namespace-create] waiting for cluster-b to see namespace {{.NAMESPACE}} ($attempt/30)"
+          echo "[namespace-create] waiting for {{.CLUSTER_B_NAME}} to see namespace {{.NAMESPACE}} ($attempt/30)"
           sleep 2
         done
         # Not an error: the registration on cluster-a succeeded,
         # so failing the deploy here would discard a working
         # cluster over a replication lag.
-        echo "[namespace-create] cluster-b has not seen namespace {{.NAMESPACE}} after 60s, continuing anyway"
+        echo "[namespace-create] {{.CLUSTER_B_NAME}} has not seen namespace {{.NAMESPACE}} after 60s, continuing anyway"
 
   failover:
     desc: Promote a cluster to active, e.g. task failover TO=cluster-b
@@ -433,15 +474,17 @@ tasks:
     # reconcile the namespace straight back to the declared
     # side.
     vars:
-      TO: '{{.TO | default "cluster-b"}}'
+      TO: '{{.TO | default .CLUSTER_B_NAME}}'
       # Address the cluster being promoted, not a fixed one:
       # in a real failover the other side may be unreachable.
-      ADDRESS: '{{if eq .TO "cluster-a"}}{{.CLUSTER_A_ADDRESS}}{{else}}{{.CLUSTER_B_ADDRESS}}{{end}}'
+      ADDRESS: '{{if eq .TO .CLUSTER_A_NAME}}{{.CLUSTER_A_ADDRESS}}{{else}}{{.CLUSTER_B_ADDRESS}}{{end}}'
       # The other side: the one that has to catch up.
-      PEER_ADDRESS: '{{if eq .TO "cluster-a"}}{{.CLUSTER_B_ADDRESS}}{{else}}{{.CLUSTER_A_ADDRESS}}{{end}}'
+      PEER_ADDRESS: '{{if eq .TO .CLUSTER_A_NAME}}{{.CLUSTER_B_ADDRESS}}{{else}}{{.CLUSTER_A_ADDRESS}}{{end}}'
     preconditions:
-      - sh: test "{{.TO}}" = "cluster-a" || test "{{.TO}}" = "cluster-b"
-        msg: 'TO must be cluster-a or cluster-b (got "{{.TO}}")'
+      - sh: test "{{.TO}}" = "{{.CLUSTER_A_NAME}}" || test "{{.TO}}" = "{{.CLUSTER_B_NAME}}"
+        msg: >-
+          TO must be {{.CLUSTER_A_NAME}} or {{.CLUSTER_B_NAME}}
+          (got "{{.TO}}")
     cmds:
       # Failover is a metadata update on the namespace, not a
       # data movement: it raises the namespace failover version
@@ -520,8 +563,8 @@ tasks:
             echo "unreachable: no answer from $address"
           fi
         }
-        describe_cluster cluster-a {{.CLUSTER_A_ADDRESS}}
-        describe_cluster cluster-b {{.CLUSTER_B_ADDRESS}}
+        describe_cluster {{.CLUSTER_A_NAME}} {{.CLUSTER_A_ADDRESS}}
+        describe_cluster {{.CLUSTER_B_NAME}} {{.CLUSTER_B_ADDRESS}}
         if [ "$reachable" -eq 0 ]; then
           echo "[status] neither cluster answered" >&2
           exit 1
@@ -531,9 +574,9 @@ tasks:
     desc: List the clusters each side knows about
     silent: true
     cmds:
-      - 'echo "=== known to cluster-a ==="'
+      - 'echo "=== known to {{.CLUSTER_A_NAME}} ==="'
       - temporal operator cluster list --address {{.CLUSTER_A_ADDRESS}}
-      - 'echo "=== known to cluster-b ==="'
+      - 'echo "=== known to {{.CLUSTER_B_NAME}} ==="'
       - temporal operator cluster list --address {{.CLUSTER_B_ADDRESS}}
 
   demo-start:
@@ -545,11 +588,17 @@ tasks:
       # cluster receives and applies. The execution stays
       # pending on its task queue, and that is the point —
       # the *history* is what replicates.
+      #
+      # A task queue of its own, distinct from the `demo` one
+      # the demo app's workers poll: a worker handed this
+      # execution fails it on an unregistered workflow type and
+      # retries forever, so sharing the queue would make the
+      # claim above hold only while the app is down.
       - >-
         temporal workflow start
         --address {{.CLUSTER_A_ADDRESS}}
         --namespace {{.NAMESPACE}}
-        --task-queue demo
+        --task-queue demo-observe
         --type DemoWorkflow
         --workflow-id "demo-$(date +%s)"
 
@@ -557,12 +606,12 @@ tasks:
     desc: List the namespace workflows as seen from each cluster
     silent: true
     cmds:
-      - 'echo "=== cluster-a ==="'
+      - 'echo "=== {{.CLUSTER_A_NAME}} ==="'
       - >-
         temporal workflow list
         --address {{.CLUSTER_A_ADDRESS}}
         --namespace {{.NAMESPACE}}
-      - 'echo "=== cluster-b ==="'
+      - 'echo "=== {{.CLUSTER_B_NAME}} ==="'
       - >-
         temporal workflow list
         --address {{.CLUSTER_B_ADDRESS}}
@@ -594,9 +643,9 @@ tasks:
           fi
         done
         cat <<EOF
-        cluster-a  UI   http://localhost:8080
+        {{.CLUSTER_A_NAME}}  UI   http://127.0.0.1:8080
                    gRPC {{.CLUSTER_A_ADDRESS}}
-        cluster-b  UI   http://localhost:8081
+        {{.CLUSTER_B_NAME}}  UI   http://127.0.0.1:8081
                    gRPC {{.CLUSTER_B_ADDRESS}}
         namespace  {{.NAMESPACE}} (global)
         active     $active

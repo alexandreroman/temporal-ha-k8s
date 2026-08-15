@@ -3,8 +3,10 @@ version: "3"
 # Deployment logic for one Temporal cluster.
 #
 # This file is included twice from the root Taskfile, once per
-# cluster, with CLUSTER, KIND_CLUSTER, KIND_CONFIG and XDC_IP
-# supplied by the includer. Nothing cluster-specific belongs
+# cluster. The `includes:` block there owns the full list of
+# vars it supplies — the cluster's name and identity, the
+# container runtime, the shared network, and DEV, which selects
+# the bootstrap overlay below. Nothing cluster-specific belongs
 # here: if a value has to differ between the two sides, it is
 # passed in.
 #
@@ -57,6 +59,18 @@ tasks:
     # root one so that deploying a single cluster on its own
     # still works. Teardown is in the root Taskfile, since the
     # network must outlive either cluster.
+    preconditions:
+      # A network of the right name but another subnet is taken as-is by
+      # `network connect`, which then rejects the pinned address two steps
+      # later in `net-attach` — an error about --ip that says nothing about
+      # the network it came from. Failing here names the cause instead.
+      - sh: >-
+          ! {{.PROVIDER}} network inspect {{.XDC_NETWORK}} >/dev/null 2>&1
+          || {{.PROVIDER}} network inspect {{.XDC_NETWORK}} | grep -q '{{.XDC_SUBNET}}'
+        msg: >-
+          The {{.XDC_NETWORK}} network exists on a subnet other than
+          {{.XDC_SUBNET}}, which the node addresses are pinned inside.
+          Remove it with `{{.PROVIDER}} network rm {{.XDC_NETWORK}}`.
     status:
       - "{{.PROVIDER}} network inspect {{.XDC_NETWORK}} >/dev/null 2>&1"
     cmds:
