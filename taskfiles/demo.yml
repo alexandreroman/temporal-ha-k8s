@@ -51,6 +51,13 @@ tasks:
           `task up` first. The demo app attaches to the network
           the clusters are on.
     cmds:
+      # The Compose project name and the image tags it builds are
+      # host-global like the network above, so this task refuses
+      # a workspace that lost the file carrying them.
+      # `workspace-env-check` is defined in the root Taskfile and
+      # named unqualified here because this file is flattened
+      # into it, as `info-clear` below is.
+      - task: workspace-env-check
       # Detached and without --wait: the frontends start before
       # the clusters answer and retry until they do, so there
       # is no readiness worth blocking the shell on.
@@ -60,6 +67,7 @@ tasks:
   demo-down:
     desc: Stop the demo app and release the addresses it holds on the shared network
     cmds:
+      - task: workspace-env-check
       # --remove-orphans so a service renamed since the stack
       # was started does not leave a container holding an
       # address on the shared network.
@@ -102,6 +110,10 @@ tasks:
     desc: Terminate the heartbeat workflow so the frontends start a fresh execution
     silent: true
     cmds:
+      # Terminating an execution on the cluster another copy of
+      # the stack published on the fixed ports is as destructive
+      # as doing it here, hence the same guard as `demo-down`.
+      - task: workspace-env-check
       # The way out of an execution that cannot process its
       # workflow task: it stops advancing and stops answering
       # queries, and only a new execution runs the code the
@@ -140,4 +152,7 @@ tasks:
   demo-build:
     desc: Rebuild the demo app images without starting the stack
     cmds:
+      # The image tags carry the project name, so a build without
+      # .env writes over another copy's images.
+      - task: workspace-env-check
       - "{{.COMPOSE}} build"

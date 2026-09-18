@@ -39,8 +39,17 @@ pointing at the cause.
 name the key with a prefix no Taskfile var uses, and assert the
 wiring against a real run rather than by reading the template.
 `task --dry <task>` prints the commands with the vars already
-substituted, which is enough to tell a read-back apart from a
-default. See
+substituted, which tells a read-back apart from a default for
+any value that reaches a command as an argument. It prints the
+command line only, so a value handed over through a taskfile
+`env:` block — everything `app/compose.yaml` interpolates —
+does not appear there at all. Read those back from a real run
+instead: a task whose command prints the value — `task info`
+for a host port — or, for what Compose interpolates, its own
+output naming the project it acts on, and `compose config`
+invoked with the environment the taskfile exports rather than
+from a plain shell, where the repository root's `.env` is not
+loaded at all. See
 [Per-workspace isolation of everything the host
 sees](project_per_workspace_isolation.md) for what the file
 carries.

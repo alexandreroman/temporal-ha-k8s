@@ -1,9 +1,17 @@
 extends: default
 
-# Every YAML in this repo is hand-written, so nothing is
-# exempt from lint: the Gateway API CRDs come from a pinned
-# remote Kustomize base, so no generated schema lands in the
-# tree.
+# Every YAML tracked in this repo is hand-written, so nothing
+# tracked is exempt from lint: the Gateway API CRDs come from a
+# pinned remote Kustomize base, so no generated schema lands in
+# the tree.
+
+# The one generated YAML is what the task runner renders into
+# .task/render/ — kind topologies and the dev bootstrap overlay,
+# whose contents vary per copy of the stack. It is untracked and
+# nobody edits it, and yamllint does not read .gitignore, so
+# whether it is there at all must not decide the outcome here.
+ignore: |
+  .task/
 
 rules:
   line-length:

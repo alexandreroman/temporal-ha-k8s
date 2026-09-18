@@ -379,18 +379,32 @@ demo application at the same time.
 The subnet is derived along with the network name because a
 container runtime refuses a network whose subnet overlaps an
 existing one: a second copy on `10.99.0.0/24` would not come up
-at all.
+at all. The derived subnet sits in `10.0.0.0/8`, where a VPN or
+a corporate route may already send traffic, so that is the
+place to look if a workspace reaches the network and the
+outside world stops answering.
+
+A few values of `CASPER_PORT` are unusable: those whose six
+ports would cover 5000, which the macOS AirPlay Receiver
+answers on, or one of the fixed ports above, and the one whose
+subnet is the fixed `10.99.0.0/24`. `task worktree-init`
+refuses them by name instead of shifting the layout, so
+recreating the workspace, which draws another port, is the way
+past it.
 
 The Temporal cluster names `cluster-a` and `cluster-b` are the
 same in every copy. A cluster name is internal to the XDC group,
 addresses nothing on the host, and has to match what the peer
 was configured with.
 
-`.env` is untracked and safe to delete — without it the stack
-runs on the fixed values above. Either way, `task info` prints
-the endpoints of the copy it is run from, and in a Casper
-workspace it also publishes them to the workspace info panel,
-which `task down` clears.
+`.env` is untracked, and safe to delete only while the
+workspace has started nothing: every task that touches the
+stack refuses to run without it rather than fall back to the
+fixed values above, which belong to whatever else is running on
+the machine. `task worktree-init` writes it again. `task info`
+prints the endpoints of the copy it is run from, and in a
+Casper workspace it also publishes them to the workspace info
+panel, which `task down` clears.
 
 ## Architecture
 

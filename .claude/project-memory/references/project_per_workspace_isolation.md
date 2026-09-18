@@ -48,6 +48,43 @@ to come up. Each workspace gets a /24 addressed by the two low
 bytes of `CASPER_PORT`, with the node and registry host parts
 (`.101`, `.111`, `.5`) unchanged inside it.
 
+**A `CASPER_PORT` the derivation cannot use is refused.**
+`worktree-init` fails, naming the offending value, when the
+band `CASPER_PORT+0..+5` covers 5000 — the macOS AirPlay
+Receiver, see [Host ports avoid 5000 on
+macOS](feedback_macos_port_5000.md) — or one of the six fixed
+defaults, when it runs past 65535, or when the two low bytes
+derive the fixed `10.99.0.0/24`. Shifting the band instead
+would put a workspace on a layout nothing else in the
+repository describes; a refusal fails the setup hook, which is
+where a port that cannot work belongs. The reserved ports are
+spelled out in that one task, since the vars hold the
+workspace's own values by then and not the defaults.
+
+**A workspace without its `.env` refuses to touch the stack.**
+Every task that creates, destroys or mutates something
+host-global — the `up` and `down` chains, the registry, the
+network, the cluster create and delete tasks, the peering and
+namespace tasks, and the demo application's Compose tasks —
+calls the internal `workspace-env-check`, whose precondition
+holds unless `CASPER_PORT` is set with no `.env` next to
+`Taskfile.yml`. The message names `task worktree-init` as the
+way out. The file is never regenerated behind the caller: a
+guard that healed the state it guards hides which values a run
+acted on, and Casper's own rule is that a missing remap is
+reported rather than rewritten. Outside a workspace
+`CASPER_PORT` is unset and the precondition is a no-op, so a
+plain checkout keeps running with no `.env` at all.
+
+The guard is what makes the fixed defaults safe to keep. They
+are host-global, so a workspace that lost its `.env` addresses
+the clusters, network, registry and Compose project of whatever
+else is running — and `task down` is the `teardown` hook, which
+runs unattended when a workspace closes. `cluster.yml` carries
+its own copy of the guard task, being included under a
+namespace rather than flattened, which leaves it no way to
+reach a task of the file that includes it.
+
 **The Temporal cluster names are not derived.** `cluster-a`
 and `cluster-b` address nothing on the host: they are internal
 to the XDC group, each side registers its peer under them, and
@@ -63,7 +100,10 @@ that matters: `info-publish` builds its table from
 created with and `task info` prints — so the panel cannot
 disagree with what is listening. A second `CASPER_PORT + N`
 derivation at the point of display is how a panel comes to
-advertise a port nothing answers on. `task info` publishes the
+advertise a port nothing answers on. The panel carries one row
+the printed list does not, the dev registry, which it probes
+the runtime for and lists while the container is up.
+`task info` publishes the
 panel as its last step, which is what makes every `task up`
 republish it, and `info-clear` empties it from `task down` and
 `demo-down`; both are guarded on `CASPER_WORKSPACE_ID` and a
@@ -91,5 +131,6 @@ one task, and nothing downstream recomputes them. The prefix on
 the key is load-bearing, see [Task ignores a dotenv key named
 after the var it
 feeds](feedback_task_dotenv_self_reference.md). Deleting `.env`
-returns the workspace to the fixed values; re-running
+is safe only while the workspace has started nothing, since
+every task that touches the stack then refuses to run;
 `task worktree-init` rewrites it whole.

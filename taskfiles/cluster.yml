@@ -42,6 +42,7 @@ tasks:
     desc: Create the cluster and hand it over to Flux CD
     aliases: [create]
     cmds:
+      - task: workspace-env-check
       - task: preflight
       - task: net-ensure
       - task: kind-create
@@ -51,6 +52,22 @@ tasks:
       - task: flux-overlay-dev
       - task: flux-bootstrap
       - task: flux-ready
+
+  workspace-env-check:
+    # The same guard as the root Taskfile's task of this name,
+    # repeated because this file is included under a namespace
+    # rather than flattened, and a namespaced include cannot
+    # reach a task of the one that includes it. The cluster
+    # names, the network and its subnet all come from .env in a
+    # Casper workspace, and the fixed defaults they fall back to
+    # are another copy of the stack's.
+    internal: true
+    preconditions:
+      - sh: '[ -z "$CASPER_PORT" ] || [ -f {{.ROOT_DIR}}/.env ]'
+        msg: >-
+          This workspace has no .env, so the stack would run on the fixed
+          host-global ports, names and subnet — the ones another copy of the
+          stack is already using. Run `task worktree-init` to write it again.
 
   preflight:
     desc: Verify required tools are installed
@@ -88,6 +105,7 @@ tasks:
     status:
       - "{{.PROVIDER}} network inspect {{.XDC_NETWORK}} >/dev/null 2>&1"
     cmds:
+      - task: workspace-env-check
       # The explicit subnet is what makes a chosen node address
       # possible; see the root Taskfile for why that matters.
       - >-
@@ -245,6 +263,9 @@ tasks:
   delete:
     desc: Delete the kind cluster
     cmds:
+      # `kind delete cluster` takes a name and asks nothing else,
+      # so without .env this deletes the plain checkout's cluster.
+      - task: workspace-env-check
       # Detaching from the shared network is unnecessary:
       # removing the node containers releases their addresses.
       - kind delete cluster --name {{.KIND_CLUSTER}}

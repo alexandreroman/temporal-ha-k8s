@@ -6,6 +6,11 @@ version: "3"
 # fixed default written into it, and nothing has to create the
 # file.
 #
+# Those defaults are host-global, so inside a Casper workspace
+# they are the wrong stack's. A workspace is recognised by
+# CASPER_PORT, and `workspace-env-check` refuses every task that
+# touches the stack while the file it should have is missing.
+#
 # Task exposes dotenv entries as template variables, which is how
 # the defaults below read them. The keys carry a CASPER_ prefix
 # because a key named after the var it feeds is read back as that
@@ -201,6 +206,7 @@ tasks:
   up:
     desc: Create both clusters, connect them, create the replicated namespace and start the demo app
     cmds:
+      - task: workspace-env-check
       # Borrowing cluster-a's idempotent net-ensure to create
       # the shared network first: each cluster's `create` chain
       # calls it, and the two chains below run at the same
@@ -223,6 +229,7 @@ tasks:
   up-dev:
     desc: Bring both clusters up from a locally built artifact
     cmds:
+      - task: workspace-env-check
       # The one mode that needs no artifact published to GHCR:
       # the whole of deploy/ is pushed to a registry on the
       # shared network and both clusters are pointed at it. The
@@ -240,6 +247,7 @@ tasks:
   dev-sync:
     desc: Re-push the dev artifact and make both clusters pull it at once
     cmds:
+      - task: workspace-env-check
       # The registry is a container, so it does not survive a
       # reboot or a `podman machine stop` while the clusters
       # do. Ensuring it here costs nothing on the iteration
@@ -290,6 +298,7 @@ tasks:
         --filter status=running
         --quiet | grep -q .
     cmds:
+      - task: workspace-env-check
       # Two addresses for one registry, on purpose: the host
       # pushes to the port published on 127.0.0.1, while
       # source-controller pulls from 10.99.0.5:5000 over the
@@ -328,6 +337,7 @@ tasks:
     status:
       - "! {{.PROVIDER}} container inspect {{.XDC_REGISTRY_NAME}} >/dev/null 2>&1"
     cmds:
+      - task: workspace-env-check
       - "{{.PROVIDER}} rm -f {{.XDC_REGISTRY_NAME}}"
 
   artifact-push:
@@ -343,6 +353,7 @@ tasks:
           dev loop. `task up` consumes the artifact published to
           GHCR and requires kind and kubectl only.
     cmds:
+      - task: workspace-env-check
       # 127.0.0.1 rather than localhost, so the push targets the
       # same address `registry-up` publishes on instead of
       # depending on name resolution.
@@ -366,6 +377,10 @@ tasks:
   down:
     desc: Stop the demo app and delete both clusters, the local registry and the shared network
     cmds:
+      # First of all, and before info-clear: everything below
+      # deletes by name, and the names this task would delete
+      # without .env belong to another copy of the stack.
+      - task: workspace-env-check
       # Before anything is destroyed: from here on the endpoints
       # the panel names are on their way out, and a teardown
       # that stops halfway leaves none of them worth pointing a
@@ -447,6 +462,7 @@ tasks:
     # the other one. No single cluster's desired state can
     # express that, since neither reconciler sees both sides.
     cmds:
+      - task: workspace-env-check
       # Peering at runtime, rather than in the server config,
       # is the supported path since Temporal 1.14 — hence the
       # HelmRelease values declaring only a cluster's own
@@ -486,6 +502,7 @@ tasks:
     # echoed in full and bury the output it prints itself.
     silent: true
     cmds:
+      - task: workspace-env-check
       # --global is what makes the namespace replicated. A
       # namespace created without it is local to one cluster
       # and cannot fail over, which is why the Helm chart's own
@@ -577,6 +594,7 @@ tasks:
           TO must be {{.CLUSTER_A_NAME}} or {{.CLUSTER_B_NAME}}
           (got "{{.TO}}")
     cmds:
+      - task: workspace-env-check
       # Failover is a metadata update on the namespace, not a
       # data movement: it raises the namespace failover version
       # and both clusters converge on the new active side.
@@ -709,7 +727,7 @@ tasks:
         --namespace {{.NAMESPACE}}
 
   info:
-    desc: Print the endpoints of both clusters and which one is active
+    desc: Print the endpoints of the stack and which cluster is active
     silent: true
     cmds:
       - |
@@ -733,7 +751,13 @@ tasks:
             break
           fi
         done
+        # The demo application leads the list here and in the
+        # info panel below, being the address a reader reaches
+        # for first. The two carry the same endpoints; only the
+        # dev registry is particular to the panel, which lists it
+        # while the container is running.
         cat <<EOF
+        demo       UI   http://127.0.0.1:{{.DEMO_HOST_PORT}}
         {{.CLUSTER_A_NAME}}  UI   http://127.0.0.1:{{.CLUSTER_A_WEB_PORT}}
                    gRPC {{.CLUSTER_A_ADDRESS}}
         {{.CLUSTER_B_NAME}}  UI   http://127.0.0.1:{{.CLUSTER_B_WEB_PORT}}
@@ -830,7 +854,33 @@ tasks:
     status:
       - "! {{.PROVIDER}} network inspect {{.XDC_NETWORK}} >/dev/null 2>&1"
     cmds:
+      - task: workspace-env-check
       - "{{.PROVIDER}} network rm {{.XDC_NETWORK}}"
+
+  workspace-env-check:
+    # Guards every task that creates, destroys or mutates
+    # something the host shares. Each var at the top of this file
+    # falls back to its fixed default when .env is missing, and
+    # those defaults are the plain checkout's clusters, network,
+    # registry and Compose project: a workspace running on them
+    # acts on whatever else is up on this machine. `task down` is
+    # Casper's teardown hook and runs unattended, so that case
+    # destroys another stack rather than reporting anything.
+    #
+    # The file is not rewritten here. Regenerating derived state
+    # under the caller hides which values a run acted on, so the
+    # refusal names the task that writes it instead.
+    #
+    # Only a workspace Casper created has CASPER_PORT, so a plain
+    # checkout — which is meant to run on the fixed values and
+    # has no .env to lose — never reaches the condition.
+    internal: true
+    preconditions:
+      - sh: '[ -z "$CASPER_PORT" ] || [ -f {{.ROOT_DIR}}/.env ]'
+        msg: >-
+          This workspace has no .env, so the stack would run on the fixed
+          host-global ports, names and subnet — the ones another copy of the
+          stack is already using. Run `task worktree-init` to write it again.
 
   worktree-init:
     desc: Write the per-workspace values this workspace runs the stack with
@@ -860,6 +910,28 @@ tasks:
       # created from — the collision this task exists to avoid.
       - |
         [ -n "$CASPER_PORT" ] || exit 0
+        # A CASPER_PORT the derivation cannot use is refused
+        # rather than adjusted: the layout the rest of the repo
+        # describes is CASPER_PORT+0..+5 over one /24, and a
+        # silently shifted one would be documented nowhere.
+        refuse() {
+          echo "[worktree-init] $1" >&2
+          echo "[worktree-init] recreate this workspace so Casper assigns another port" >&2
+          exit 1
+        }
+        last_port=$((CASPER_PORT + 5))
+        [ "$last_port" -le 65535 ] ||
+          refuse "CASPER_PORT=$CASPER_PORT reaches up to $last_port, past 65535"
+        # 5000 is the macOS AirPlay Receiver, which answers in
+        # place of anything published there. The other six are
+        # the fixed defaults at the top of this file: a band
+        # covering one of them collides with the plain checkout
+        # the defaults exist for.
+        for reserved in 5000 5001 7233 7234 8080 8090 8091; do
+          if [ "$CASPER_PORT" -le "$reserved" ] && [ "$reserved" -le "$last_port" ]; then
+            refuse "CASPER_PORT=$CASPER_PORT publishes $CASPER_PORT..$last_port, covering reserved port $reserved"
+          fi
+        done
         # A /24 of its own per workspace, because a container
         # runtime rejects a network whose subnet overlaps an
         # existing one. CASPER_PORT is unique per workspace, so
@@ -867,6 +939,12 @@ tasks:
         # and the node and registry host parts stay what they are
         # in the default subnet.
         subnet="10.$((CASPER_PORT / 256 % 256)).$((CASPER_PORT % 256))"
+        # One port in the valid range, 25344, addresses the fixed
+        # subnet, where the network name would still differ: the
+        # runtime then rejects the second network over an overlap
+        # that names neither stack.
+        [ "$subnet" != "10.99.0" ] ||
+          refuse "CASPER_PORT=$CASPER_PORT derives $subnet.0/24, the subnet a plain checkout uses"
         cat > {{.ROOT_DIR}}/.env <<EOF
         # Generated file: the values this workspace runs the
         # stack on, derived from CASPER_PORT by the
@@ -874,10 +952,10 @@ tasks:
         # once when it creates a workspace.
         #
         # Untracked, and rewritten whole by task worktree-init.
-        # Deleting it fails nothing: a missing dotenv file is not
-        # an error for Task, so the stack silently falls back to
-        # the fixed, host-global ports and names in Taskfile.yml,
-        # which every other workspace takes too.
+        # Without it every task that touches the stack refuses to
+        # run, since the fixed defaults in Taskfile.yml that the
+        # values below override are host-global and belong to
+        # whatever else runs on this machine.
         CASPER_CLUSTER_A_KIND_NAME=temporal-a-$CASPER_PORT
         CASPER_CLUSTER_B_KIND_NAME=temporal-b-$CASPER_PORT
         CASPER_XDC_NETWORK=temporal-xdc-$CASPER_PORT
