@@ -1,0 +1,9 @@
+{
+  "workspace": {
+    "scripts": {
+      "run": "task up",
+      "dev": "task up-dev",
+      "teardown": "task down"
+    }
+  }
+}
