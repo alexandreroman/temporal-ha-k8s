@@ -26,8 +26,8 @@ committing to a topology.
   clusters and reconciles them from that artifact, ordering
   the layers by declared dependency.
 - **One command up, one command down** — `task up` builds
-  the pair, connects them, and creates the replicated
-  namespace.
+  the pair, connects them, creates the replicated namespace
+  and starts the demo application.
 - **A demo application that watches** — a Go app running
   outside both clusters shows the failover as it happens,
   and every value on its screen is reachable through
@@ -68,8 +68,8 @@ Temporal Cloud's HA Namespaces. Four properties matter here:
 
 ## Getting Started
 
-Bring up both clusters, connect them, and create the
-replicated namespace:
+Bring up both clusters, connect them, create the replicated
+namespace, and start the demo application:
 
 ```sh
 task up
@@ -81,7 +81,9 @@ reconciles four layers in order — the Gateway API CRDs,
 CloudNativePG and Traefik, Temporal and its database, then
 the routes. Once both sides are healthy, Task registers each
 cluster as the other's replication peer and creates the
-global `demo` namespace with `cluster-a` active.
+global `demo` namespace with `cluster-a` active. It finishes
+by building and starting the demo application, reachable at
+<http://127.0.0.1:8090>.
 
 Peering and namespace operations sit outside Flux on purpose:
 they act across both clusters, and a failover is a deliberate
@@ -195,13 +197,10 @@ replicates, so it picks up the new active cluster by itself.
 ### Watch a failover in the demo application
 
 `app/` holds a small Go application that renders the
-failover live. Start it once both clusters are up:
-
-```sh
-task demo-up
-```
-
-Then open <http://127.0.0.1:8090>.
+failover live. `task up` leaves it running, so open
+<http://127.0.0.1:8090>. `task demo-up` rebuilds and
+restarts the stack on its own, and `task demo-down` stops
+it.
 
 It runs five containers on the clusters' own network: two
 frontend instances — one per Temporal cluster, each holding
@@ -246,9 +245,8 @@ The screen never does this by itself. Destroying a durable
 execution is a deliberate act: the application reports the
 condition and a human runs the reset.
 
-Stop the application on its own with `task demo-down`.
-`task down` stops it too, before removing the shared network
-its containers are attached to.
+`task down` stops the application too, before removing the
+shared network its containers are attached to.
 
 What the application makes visible:
 

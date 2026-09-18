@@ -23,12 +23,12 @@ See [README.md](README.md) for full documentation.
 ## Build & run
 
 ```sh
-task up                      # both clusters, connected, namespace created
+task up                      # both clusters, connected, namespace, demo app
 task up-dev                  # same, from a local registry instead of GHCR
 task dev-sync                # re-push the artifact and nudge both clusters
 task status                  # replication state on both sides
 task failover TO=cluster-b   # promote cluster-b to active
-task demo-up                 # the demo app, on http://127.0.0.1:8090
+task demo-up                 # restart the demo app on http://127.0.0.1:8090
 task demo-reset              # terminate the heartbeat, so a fresh one starts
 task demo-down               # stop the demo app on its own
 task down                    # tear everything down, demo app included

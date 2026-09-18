@@ -148,13 +148,19 @@ tasks:
       - task --list
 
   up:
-    desc: Create both clusters, connect them, create the replicated namespace
+    desc: Create both clusters, connect them, create the replicated namespace and start the demo app
     cmds:
       - task: a:create
       - task: b:create
       - task: xdc-ready
       - task: xdc-connect
       - task: namespace-create
+      # The app observes the pair through Temporal's public API
+      # and takes no part in the failover, so starting it here
+      # cannot affect anything above. It comes after those steps
+      # because it attaches to the shared network the clusters
+      # created and reads the namespace registered just above.
+      - task: demo-up
       - task: info
 
   up-dev:
