@@ -26,10 +26,12 @@ sources exist:
   a given copy of the stack: `task <cluster>:flux-overlay-dev`
   renders the patch with the address `registry-up` started the
   registry on and applies the result from `.task/render/`, on
-  top of the cluster's committed bootstrap overlay. The
-  committed `cluster-{a,b}-dev` overlays wire the same patch
-  in as a Kustomize Component, which is the path a hand-run
-  `kubectl apply -k` takes. The registry image follows the
+  top of the cluster's committed bootstrap overlay. That
+  rendered overlay is the only thing that applies the dev
+  source: the committed patch is a template whose address is
+  the one a single stack on a machine uses, so applying it
+  by hand points any other copy of the stack at a registry
+  that is not its own. The registry image follows the
   major rather than an exact version: it is a throwaway
   holding nothing that outlives the dev loop, so no
   reproducibility claim rests on that pin.

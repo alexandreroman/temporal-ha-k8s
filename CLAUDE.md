@@ -54,10 +54,10 @@ derived: they have to match across the XDC pair.
   the `OCIRepository` and the four layer `Kustomization`s
   in `base/`, and one overlay per cluster carrying the
   `cluster-config` ConfigMap — the only per-cluster
-  configuration in the repo. The `*-dev` overlays repoint
-  the source at a local registry; `up-dev` applies an overlay
-  rendered into `.task/render/` instead, carrying the registry
-  address this copy of the stack uses
+  configuration in the repo. `up-dev` applies an overlay
+  rendered into `.task/render/` on top of the cluster's
+  overlay, repointing the source at the local registry this
+  copy of the stack uses
 - `deploy/` — the content of the OCI artifact, identical on
   both clusters. Four layers reconciled in order via
   `dependsOn`: `crds` (Gateway API as a remote base),
