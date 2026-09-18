@@ -34,7 +34,7 @@
 - [XDC replication, not shared-database failover](references/project_xdc_over_shared_db.md) — the HA mechanism demonstrated, and the rejected one
 - [Database in-cluster per cluster](references/project_database_in_cluster.md) — CNPG in each cluster, chosen over an external Compose PostgreSQL
 - [Single node per cluster with a pinned XDC address](references/project_shared_xdc_network.md) — one kind node each, pinned on a shared network
-- [Both clusters are created and deleted in parallel](references/project_parallel_cluster_creation.md) — concurrent `create` and `delete` chains
+- [Creation is parallel, deletion is sequential](references/project_parallel_cluster_creation.md) — kind's kubeconfig lock sets the shape
 - [Per-workspace isolation of everything the host sees](references/project_per_workspace_isolation.md) — all derived from `CASPER_PORT`
 - [Shared vs per-cluster configuration split](references/project_config_split.md) — what must be identical across an XDC group
 - [Temporal XDC bootstrap constraints](references/project_xdc_bootstrap.md) — the startup and convergence rules that shape the peering procedure

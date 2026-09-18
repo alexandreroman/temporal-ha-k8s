@@ -413,20 +413,39 @@ tasks:
     # The one thing both chains touch is the shared container
     # network, and the `net-ensure` each of them starts with is
     # safe to run concurrently, so this task stands on its own.
+    #
+    # Residual risk, accepted here and not on the teardown side:
+    # each chain ends its `kind create cluster` by writing the
+    # cluster's context to ~/.kube/config, which kind guards with
+    # an exclusive ~/.kube/config.lock and no retry. Creation
+    # takes minutes and the two sides rarely reach that write
+    # together, while serialising would give up the overlap this
+    # task exists for. See `kind-create` in taskfiles/cluster.yml
+    # for the recovery.
     deps:
       - a:create
       - b:create
 
   clusters-delete:
-    desc: Delete both clusters at the same time
-    # `deps` rather than `cmds` for the same reason as above:
-    # the two deletions are independent, `kind delete cluster`
-    # removing only its own cluster's node containers. Nothing
-    # shared has to be dealt with first here — the container
-    # network is removed afterwards, by `net-delete`.
-    deps:
-      - a:delete
-      - b:delete
+    desc: Delete both clusters, one after the other
+    # `cmds` rather than `deps`: each `kind delete cluster` ends
+    # by dropping its context from ~/.kube/config under an
+    # exclusive ~/.kube/config.lock that kind takes without
+    # retrying, and deletion is fast enough that two concurrent
+    # ones reach that step together. The loser fails, and with
+    # it the rest of `down` — `registry-down` and `net-delete`
+    # never run, leaving the registry and the shared network
+    # behind. Serialising the two costs the seconds a deletion
+    # takes; the wall-clock saving worth chasing is on the way
+    # up, in the two Flux reconciliations.
+    #
+    # Nothing shared has to be dealt with first here: `kind
+    # delete cluster` removes only its own cluster's node
+    # containers, and the container network is removed
+    # afterwards, by `net-delete`.
+    cmds:
+      - task: a:delete
+      - task: b:delete
 
   xdc-ready:
     desc: Wait until each node can reach its peer's replication endpoint

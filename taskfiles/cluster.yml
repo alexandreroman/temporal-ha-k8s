@@ -149,6 +149,18 @@ tasks:
         -e 's|${GRPC_HOST_PORT}|{{.GRPC_HOST_PORT}}|'
         {{.ROOT_DIR}}/bootstrap/kind/cluster.yaml
         > {{.KIND_CONFIG}}
+      # The last thing this command does is write the cluster's
+      # context to ~/.kube/config, under an exclusive
+      # ~/.kube/config.lock that kind takes without retrying.
+      # `clusters-create` runs both clusters through here at
+      # once, so the run that loses that race dies with "failed
+      # to lock config file" on a cluster whose nodes are
+      # already up — the `status:` guard above then skips
+      # creation on the next attempt, leaving the context
+      # missing and every `kubectl --context` below it failing.
+      # Recovery is `kind export kubeconfig --name` for that
+      # cluster, then another `task up`, which picks up where
+      # the failed one stopped.
       - >-
         kind create cluster
         --name {{.KIND_CLUSTER}}
