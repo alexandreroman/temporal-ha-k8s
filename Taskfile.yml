@@ -150,8 +150,14 @@ tasks:
   up:
     desc: Create both clusters, connect them, create the replicated namespace and start the demo app
     cmds:
-      - task: a:create
-      - task: b:create
+      # Borrowing cluster-a's idempotent net-ensure to create
+      # the shared network first: each cluster's `create` chain
+      # calls it, and the two chains below run at the same
+      # time, so two `network create` calls would race each
+      # other. With the network already there, both concurrent
+      # copies hit their `status:` guard and no-op.
+      - task: a:net-ensure
+      - task: clusters-create
       - task: xdc-ready
       - task: xdc-connect
       - task: namespace-create
@@ -314,13 +320,35 @@ tasks:
       # Compose is a dependency of the demo alone — a machine
       # without it still has clusters to tear down.
       - task: demo-down-best-effort
-      - task: a:delete
-      - task: b:delete
+      - task: clusters-delete
       # Before net-delete: the registry holds an address on the
       # shared network, and a network with a container still
       # attached cannot be removed.
       - task: registry-down
       - task: net-delete
+
+  clusters-create:
+    desc: Create both clusters at the same time
+    # `deps` rather than `cmds`, because Task runs deps
+    # concurrently, and the two clusters are independent until
+    # `xdc-ready`: nothing in one cluster's creation reads
+    # anything from the other. The wall-clock cost of `task up`
+    # is dominated by the two Flux reconciliations, which
+    # overlap here.
+    deps:
+      - a:create
+      - b:create
+
+  clusters-delete:
+    desc: Delete both clusters at the same time
+    # `deps` rather than `cmds` for the same reason as above:
+    # the two deletions are independent, `kind delete cluster`
+    # removing only its own cluster's node containers. Nothing
+    # shared has to be dealt with first here — the container
+    # network is removed afterwards, by `net-delete`.
+    deps:
+      - a:delete
+      - b:delete
 
   xdc-ready:
     desc: Wait until each node can reach its peer's replication endpoint
