@@ -5,7 +5,7 @@
 #
 # No hostnames: the route deliberately matches any authority.
 # A gRPC client sends its dial target as `:authority`, so a
-# client using the documented 127.0.0.1:7233 / :7234 address
+# client dialling a cluster's published 127.0.0.1 address
 # presents an authority of exactly that — and a route asking
 # for a named host would reject every one of its calls. The
 # host port already identifies the cluster, which leaves

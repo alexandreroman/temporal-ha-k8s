@@ -2,13 +2,13 @@ version: "3"
 
 # Deployment logic for one Temporal cluster.
 #
-# This file is included twice from the root Taskfile, once per
-# cluster. The `includes:` block there owns the full list of
-# vars it supplies — the cluster's name and identity, the
-# container runtime, the shared network, and DEV, which selects
-# the bootstrap overlay below. Nothing cluster-specific belongs
-# here: if a value has to differ between the two sides, it is
-# passed in.
+# This file is included twice from the root Taskfile. The
+# `includes:` block there owns the full list of vars it supplies
+# — the cluster's name and identity, its two host ports, the
+# container runtime, the shared network and its registry, and
+# DEV, which selects the bootstrap overlay below. Nothing
+# cluster-specific belongs here: if a value has to differ between
+# the two sides, it is passed in.
 #
 # Everything past `nodes-ready` is a single act: handing the
 # cluster to Flux CD. What gets deployed, and in which order,
@@ -19,24 +19,55 @@ version: "3"
 vars:
   FLUX_VERSION: "2.9.5"
 
-  # Which bootstrap overlay this cluster gets. The -dev
-  # variants differ only in where the artifact is pulled
-  # from; see bootstrap/fluxcd/patches/ocirepository-dev.yaml.
-  FLUX_OVERLAY: '{{if eq .DEV "1"}}{{.CLUSTER}}-dev{{else}}{{.CLUSTER}}{{end}}'
+  # Everything rendered from a template lands here: .task/ is the
+  # task runner's own directory and is not tracked, so a value
+  # that varies between copies of the stack never shows up as a
+  # working-tree change.
+  RENDER_DIR: "{{.ROOT_DIR}}/.task/render"
+
+  # The kind topology this cluster is created from, rendered from
+  # bootstrap/kind/cluster.yaml with the host ports filled in.
+  KIND_CONFIG: "{{.RENDER_DIR}}/kind-{{.KIND_CLUSTER}}.yaml"
+
+  # Which bootstrap overlay this cluster gets. The dev one is
+  # rendered, because the registry address it patches into the
+  # OCIRepository is a property of this copy of the stack; the
+  # default one is applied straight out of the tree, since it
+  # tracks the artifact published to GHCR.
+  FLUX_OVERLAY_DIR: >-
+    {{if eq .DEV "1"}}{{.RENDER_DIR}}/{{.CLUSTER}}-dev{{else}}{{.ROOT_DIR}}/bootstrap/fluxcd/{{.CLUSTER}}{{end}}
 
 tasks:
   default:
     desc: Create the cluster and hand it over to Flux CD
     aliases: [create]
     cmds:
+      - task: workspace-env-check
       - task: preflight
       - task: net-ensure
       - task: kind-create
       - task: net-attach
       - task: nodes-ready
       - task: flux-install
+      - task: flux-overlay-dev
       - task: flux-bootstrap
       - task: flux-ready
+
+  workspace-env-check:
+    # The same guard as the root Taskfile's task of this name,
+    # repeated because this file is included under a namespace
+    # rather than flattened, and a namespaced include cannot
+    # reach a task of the one that includes it. The cluster
+    # names, the network and its subnet all come from .env in a
+    # Casper workspace, and the fixed defaults they fall back to
+    # are another copy of the stack's.
+    internal: true
+    preconditions:
+      - sh: '[ -z "$CASPER_PORT" ] || [ -f {{.ROOT_DIR}}/.env ]'
+        msg: >-
+          This workspace has no .env, so the stack would run on the fixed
+          host-global ports, names and subnet — the ones another copy of the
+          stack is already using. Run `task worktree-init` to write it again.
 
   preflight:
     desc: Verify required tools are installed
@@ -59,6 +90,13 @@ tasks:
     # root one so that deploying a single cluster on its own
     # still works. Teardown is in the root Taskfile, since the
     # network must outlive either cluster.
+    #
+    # Safe to call from two chains at once — `clusters-create`
+    # runs both clusters' `create` concurrently, and each of them
+    # starts here. The `status:` guard and the create below are
+    # two separate steps, so both callers can find the network
+    # missing and both go on to create it; the create tolerates
+    # losing that race.
     preconditions:
       # A network of the right name but another subnet is taken as-is by
       # `network connect`, which then rejects the pinned address two steps
@@ -74,12 +112,20 @@ tasks:
     status:
       - "{{.PROVIDER}} network inspect {{.XDC_NETWORK}} >/dev/null 2>&1"
     cmds:
+      - task: workspace-env-check
       # The explicit subnet is what makes a chosen node address
       # possible; see the root Taskfile for why that matters.
+      #
+      # A network that exists is the end state this task is asked
+      # for, so a create refused because someone else got there
+      # first is success. Falling back to an existence check
+      # rather than to `|| true`: a create that failed for any
+      # other reason leaves nothing behind and still fails here.
       - >-
         {{.PROVIDER}} network create
         --subnet {{.XDC_SUBNET}}
         {{.XDC_NETWORK}}
+        || {{.PROVIDER}} network inspect {{.XDC_NETWORK}} >/dev/null 2>&1
 
   kind-create:
     desc: Create the kind cluster
@@ -91,10 +137,34 @@ tasks:
     status:
       - "{{.PROVIDER}} container inspect {{.KIND_CLUSTER}}-control-plane >/dev/null 2>&1"
     cmds:
+      # One topology for both clusters: the host ports are the
+      # only values it differs on, so they are placeholders in
+      # bootstrap/kind/cluster.yaml and are filled in here from
+      # the vars the root Taskfile passes down. kind reads a
+      # file, hence rendering rather than a flag.
+      - mkdir -p {{.RENDER_DIR}}
+      - >-
+        sed
+        -e 's|${WEB_UI_HOST_PORT}|{{.WEB_UI_HOST_PORT}}|'
+        -e 's|${GRPC_HOST_PORT}|{{.GRPC_HOST_PORT}}|'
+        {{.ROOT_DIR}}/bootstrap/kind/cluster.yaml
+        > {{.KIND_CONFIG}}
+      # The last thing this command does is write the cluster's
+      # context to ~/.kube/config, under an exclusive
+      # ~/.kube/config.lock that kind takes without retrying.
+      # `clusters-create` runs both clusters through here at
+      # once, so the run that loses that race dies with "failed
+      # to lock config file" on a cluster whose nodes are
+      # already up — the `status:` guard above then skips
+      # creation on the next attempt, leaving the context
+      # missing and every `kubectl --context` below it failing.
+      # Recovery is `kind export kubeconfig --name` for that
+      # cluster, then another `task up`, which picks up where
+      # the failed one stopped.
       - >-
         kind create cluster
         --name {{.KIND_CLUSTER}}
-        --config {{.ROOT_DIR}}/bootstrap/kind/{{.KIND_CONFIG}}
+        --config {{.KIND_CONFIG}}
 
   net-attach:
     desc: Give the node its static IP on the shared network
@@ -145,6 +215,41 @@ tasks:
         --timeout=180s
         --context kind-{{.KIND_CLUSTER}}
 
+  flux-overlay-dev:
+    desc: Render the bootstrap overlay that sources the artifact from the local registry
+    # Nothing to render outside the dev loop, where the overlay
+    # applied comes straight out of the tree — hence a skip
+    # rather than a precondition, so `create` keeps one list of
+    # steps for both modes.
+    status:
+      - test "{{.DEV}}" != "1"
+    cmds:
+      - mkdir -p {{.FLUX_OVERLAY_DIR}}
+      # The registry's address on the shared network is a
+      # property of this copy of the stack, so the committed
+      # patch is a template: its host is replaced with the
+      # address `registry-up` starts the registry on, and the
+      # port and repository path are taken from the patch, which
+      # stays the one place they are written.
+      - >-
+        sed 's|url: oci://[^:/]*:|url: oci://{{.XDC_REGISTRY_IP}}:|'
+        {{.ROOT_DIR}}/bootstrap/fluxcd/patches/ocirepository-dev.yaml
+        > {{.FLUX_OVERLAY_DIR}}/ocirepository-dev.yaml
+      # Kustomize refuses a patch read from outside the overlay
+      # directory, so the rendered patch comes with a
+      # kustomization of its own. It bases on the committed
+      # overlay of this cluster, which keeps the cluster's
+      # identity and the artifact source single-sourced.
+      - |
+        cat > {{.FLUX_OVERLAY_DIR}}/kustomization.yaml <<'EOF'
+        apiVersion: kustomize.config.k8s.io/v1beta1
+        kind: Kustomization
+        resources:
+          - ../../../bootstrap/fluxcd/{{.CLUSTER}}
+        patches:
+          - path: ocirepository-dev.yaml
+        EOF
+
   flux-bootstrap:
     desc: Point Flux CD at the artifact and at this cluster's identity
     cmds:
@@ -156,7 +261,7 @@ tasks:
       - >-
         kubectl apply
         --context kind-{{.KIND_CLUSTER}}
-        -k {{.ROOT_DIR}}/bootstrap/fluxcd/{{.FLUX_OVERLAY}}
+        -k {{.FLUX_OVERLAY_DIR}}
 
   flux-ready:
     desc: Wait until Flux CD has reconciled the whole stack
@@ -184,6 +289,9 @@ tasks:
   delete:
     desc: Delete the kind cluster
     cmds:
+      # `kind delete cluster` takes a name and asks nothing else,
+      # so without .env this deletes the plain checkout's cluster.
+      - task: workspace-env-check
       # Detaching from the shared network is unnecessary:
       # removing the node containers releases their addresses.
       - kind delete cluster --name {{.KIND_CLUSTER}}

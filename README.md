@@ -83,7 +83,7 @@ its database, then the routes. Once both sides are healthy,
 Task registers each cluster as the other's replication peer
 and creates the global `demo` namespace with `cluster-a`
 active. It finishes by building and starting the demo
-application, reachable at <http://127.0.0.1:8090>.
+application, reachable at <http://127.0.0.1:8080>.
 
 Peering and namespace operations sit outside Flux on purpose:
 they act across both clusters, and a failover is a deliberate
@@ -104,13 +104,16 @@ task info
 
 | Cluster     | Web UI                  | gRPC frontend    |
 | ----------- | ----------------------- | ---------------- |
-| `cluster-a` | <http://127.0.0.1:8080> | `127.0.0.1:7233` |
-| `cluster-b` | <http://127.0.0.1:8081> | `127.0.0.1:7234` |
+| `cluster-a` | <http://127.0.0.1:8090> | `127.0.0.1:7233` |
+| `cluster-b` | <http://127.0.0.1:8091> | `127.0.0.1:7234` |
 
 `cluster-a` owns the standard port 7233, so a client with no
 explicit address talks to it by default. `task info` also
 reports which cluster currently holds the namespace, read
-from whichever side answers.
+from whichever side answers — and it prints the ports of the
+copy of the stack you are in, which are the ones above unless
+you are running several at once; see [Running several copies
+side by side](#running-several-copies-side-by-side).
 
 Tear everything down — the demo application below, both
 clusters and the shared network:
@@ -179,8 +182,9 @@ The same command covers the unplanned case — the active
 cluster is genuinely down and the passive has to take over.
 `task failover TO=<cluster>` addresses the cluster being
 *promoted*, never a fixed one, so it still works while the
-other side is unreachable. Stop `cluster-a`'s node container
-and promote `cluster-b`:
+other side is unreachable. Stop `cluster-a`'s node container —
+named after its Kind cluster, `temporal-a` — and promote
+`cluster-b`:
 
 ```sh
 docker stop temporal-a-control-plane   # or podman stop
@@ -198,7 +202,7 @@ replicates, so it picks up the new active cluster by itself.
 
 `app/` holds a small Go application that renders the
 failover live. `task up` leaves it running, so open
-<http://127.0.0.1:8090>. `task demo-up` rebuilds and
+<http://127.0.0.1:8080>. `task demo-up` rebuilds and
 restarts the stack on its own, and `task demo-down` stops
 it.
 
@@ -305,7 +309,8 @@ side of `task up` uses it — the controllers are installed
 with `kubectl apply` and configured with
 `kubectl apply -k`.
 
-Watch a reconciliation land:
+Watch a reconciliation land. Kind names the context after
+the cluster, prefixed with `kind-`:
 
 ```sh
 kubectl get kustomizations -A --context kind-temporal-a
@@ -344,9 +349,62 @@ that cluster and nothing else. A server whose
 
 Cross-cluster addressing is pinned in `Taskfile.yml`. Kind
 cannot assign node IPs, so each cluster's single node joins a
-shared container network (`10.99.0.0/24`) at a chosen address.
-That keeps each cluster's peer endpoint a constant in the
-configuration instead of a value discovered at deploy time.
+shared container network at a chosen address — `10.99.0.101`
+and `10.99.0.111` on the `10.99.0.0/24` subnet. That keeps each
+cluster's peer endpoint a constant in the configuration instead
+of a value discovered at deploy time.
+
+### Running several copies side by side
+
+Everything the host sees is declared once, at the top of
+`Taskfile.yml`: the six published ports (8080 for the demo
+application, 8090/7233 and 8091/7234 for the two clusters, 5001
+for the dev registry), the two Kind cluster names, the
+replication network and its subnet, and the name of the dev
+registry container. Those are the values a plain clone runs on,
+and they are host-global — two clones started side by side would
+collide on every one of them.
+
+A Casper workspace gets a set of its own. Casper assigns each
+workspace a unique `CASPER_PORT` and runs `task worktree-init`
+when it creates the workspace; that task derives every
+host-global value above from `CASPER_PORT` and writes them to
+`.env` at the repository root, which `Taskfile.yml` loads. The
+whole stack shifts together — ports, Kind cluster names, network
+and subnet, node and registry addresses, and the demo
+application's Compose project and image tags — so several
+workspaces each run their own pair of clusters and their own
+demo application at the same time.
+
+The subnet is derived along with the network name because a
+container runtime refuses a network whose subnet overlaps an
+existing one: a second copy on `10.99.0.0/24` would not come up
+at all. The derived subnet sits in `10.0.0.0/8`, where a VPN or
+a corporate route may already send traffic, so that is the
+place to look if a workspace reaches the network and the
+outside world stops answering.
+
+A few values of `CASPER_PORT` are unusable: those whose six
+ports would cover 5000, which the macOS AirPlay Receiver
+answers on, or one of the fixed ports above, and the one whose
+subnet is the fixed `10.99.0.0/24`. `task worktree-init`
+refuses them by name instead of shifting the layout, so
+recreating the workspace, which draws another port, is the way
+past it.
+
+The Temporal cluster names `cluster-a` and `cluster-b` are the
+same in every copy. A cluster name is internal to the XDC group,
+addresses nothing on the host, and has to match what the peer
+was configured with.
+
+`.env` is untracked, and safe to delete only while the
+workspace has started nothing: every task that touches the
+stack refuses to run without it rather than fall back to the
+fixed values above, which belong to whatever else is running on
+the machine. `task worktree-init` writes it again. `task info`
+prints the endpoints of the copy it is run from, and in a
+Casper workspace it also publishes them to the workspace info
+panel, which `task down` clears.
 
 ## Architecture
 
@@ -366,8 +424,8 @@ graph LR
         TB --> DB
     end
 
-    CLI -->|":7233"| TA
-    CLI -.->|":7234"| TB
+    CLI -->|"client gRPC"| TA
+    CLI -.->|"client gRPC, standby"| TB
     TA <==>|"XDC replication"| TB
 ```
 
@@ -393,14 +451,14 @@ Kubernetes resource: the Kind clusters, the shared network,
 the pinned node addresses, and the cross-cluster Temporal
 operations.
 
-| Module                  | Description                                      |
-| ----------------------- | ------------------------------------------------ |
-| `bootstrap/kind/`       | Kind topology; the two differ only in host ports |
-| `bootstrap/fluxcd/`     | Artifact source, layer definitions and overlays  |
-| `deploy/`               | Config artifact: four layers, identical on both  |
-| `app/`                  | Demo application: two frontends, two workers     |
-| `taskfiles/cluster.yml` | Single deployment procedure, once per cluster    |
-| `taskfiles/demo.yml`    | Compose lifecycle of the demo application        |
+| Module                  | Description                                       |
+| ----------------------- | ------------------------------------------------- |
+| `bootstrap/kind/`       | Kind topology: one template, rendered per cluster |
+| `bootstrap/fluxcd/`     | Artifact source, layer definitions and overlays   |
+| `deploy/`               | Config artifact: four layers, identical on both   |
+| `app/`                  | Demo application: two frontends, two workers      |
+| `taskfiles/cluster.yml` | Single deployment procedure, once per cluster     |
+| `taskfiles/demo.yml`    | Compose lifecycle of the demo application         |
 
 ## Contributing
 

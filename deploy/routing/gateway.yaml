@@ -24,8 +24,8 @@ spec:
           - group: gateway.networking.k8s.io
             kind: HTTPRoute
     # Matches the Traefik "grpc" entrypoint (container port
-    # 9233), exposed as NodePort 30723 and mapped by kind to
-    # host port 7233 on cluster-a and 7234 on cluster-b.
+    # 9233), exposed as NodePort 30723 and mapped by kind to a
+    # host port of its own on each cluster.
     - name: grpc
       port: 9233
       protocol: HTTP

@@ -1,9 +1,12 @@
-# Overlay for the local dev loop: sources the artifact from
-# the registry `task registry-up` starts on the shared XDC
-# network.
+# Patch template for the local dev loop: sources the artifact
+# from the registry `task registry-up` starts on the shared XDC
+# network. `task <cluster>:flux-overlay-dev` renders it into
+# `.task/render/<cluster>-dev/` and applies it there, on top of
+# the cluster's committed bootstrap overlay; on its own this
+# file deploys nothing.
 #
-# Shared by both dev overlays, since that one registry
-# serves both clusters.
+# One template for both clusters, since that one registry
+# serves both.
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: OCIRepository
 metadata:
@@ -20,9 +23,11 @@ spec:
   # through containerd.
   #
   # Host and port are the registry's pinned address on that
-  # network and the port it serves inside its container, both
-  # set by `registry-up` in the root Taskfile: this URL and
-  # that task have to agree.
+  # network and the port it serves inside its container. The
+  # address is a property of a given copy of the stack, so the
+  # render replaces the host below with the one `registry-up`
+  # starts the registry on. The value written here is the
+  # address a single stack on a machine uses.
   url: oci://10.99.0.5:5000/temporal-ha-k8s-config
   ref:
     tag: dev
