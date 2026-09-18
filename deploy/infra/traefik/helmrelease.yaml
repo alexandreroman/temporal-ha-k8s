@@ -1,8 +1,8 @@
 # Traefik as the Gateway API implementation, identical on both clusters.
 #
-# The NodePorts are the same on each side; what differs is the host port
-# each kind config maps them to (8080/7233 for cluster-a, 8081/7234 for
-# cluster-b), so nothing here has to be substituted per cluster.
+# The NodePorts are the same on each side; what differs is the host ports the
+# kind topology maps them to, one pair per cluster, so nothing here has to be
+# substituted per cluster.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:

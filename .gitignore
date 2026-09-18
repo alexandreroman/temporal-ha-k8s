@@ -12,6 +12,11 @@ Thumbs.db
 # Task
 .task/
 
+# Per-workspace host ports, names and subnet, written by the
+# Casper setup hook. Anchored at the root, which is the only
+# place that file is read from.
+/.env
+
 # Kubernetes
 kubeconfig
 *.kubeconfig

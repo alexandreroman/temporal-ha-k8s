@@ -28,22 +28,36 @@ task up-dev                  # same, from a local registry instead of GHCR
 task dev-sync                # re-push the artifact and nudge both clusters
 task status                  # replication state on both sides
 task failover TO=cluster-b   # promote cluster-b to active
-task demo-up                 # restart the demo app on http://127.0.0.1:8090
+task demo-up                 # restart the demo app on http://127.0.0.1:8080
 task demo-reset              # terminate the heartbeat, so a fresh one starts
 task demo-down               # stop the demo app on its own
 task down                    # tear everything down, demo app included
 ```
 
+Every host-global value — the six published host ports, the two
+kind cluster names, the XDC network and its subnet, the node and
+registry addresses, the dev registry container, the demo app's
+Compose project — is a var at the top of `Taskfile.yml`, holding
+the fixed value a plain checkout runs on. In a Casper workspace
+`task worktree-init` derives the whole set from `CASPER_PORT`
+into an untracked root `.env` that `Taskfile.yml` loads, so
+several workspaces run the stack side by side. The Temporal
+cluster names `cluster-a`/`cluster-b` are deliberately not
+derived: they have to match across the XDC pair.
+
 ## Modules
 
-- `bootstrap/kind/` — kind topology, one file per cluster
-  (they differ only in host ports)
+- `bootstrap/kind/` — `cluster.yaml`, the single kind topology,
+  a template whose only placeholders are the two host ports;
+  `kind-create` renders it per cluster into `.task/render/`
 - `bootstrap/fluxcd/` — applied with `kubectl apply -k`:
   the `OCIRepository` and the four layer `Kustomization`s
   in `base/`, and one overlay per cluster carrying the
   `cluster-config` ConfigMap — the only per-cluster
   configuration in the repo. The `*-dev` overlays repoint
-  the source at a local registry
+  the source at a local registry; `up-dev` applies an overlay
+  rendered into `.task/render/` instead, carrying the registry
+  address this copy of the stack uses
 - `deploy/` — the content of the OCI artifact, identical on
   both clusters. Four layers reconciled in order via
   `dependsOn`: `crds` (Gateway API as a remote base),

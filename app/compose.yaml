@@ -2,7 +2,7 @@
 # clusters: it observes the namespace failover through
 # Temporal's public API and never takes part in it.
 #
-# `task down` removes the temporal-xdc network, and a network
+# `task down` removes the shared XDC network, and a network
 # with containers still attached cannot be removed, so it
 # stops this stack first.
 #
@@ -20,24 +20,36 @@
 # instance is serving is Traefik's active health check, in
 # traefik/dynamic.yaml.
 
-name: temporal-ha-demo
+# Everything the host sees, or that names something the host
+# holds — the project, the published port, the network, the two
+# node addresses — is interpolated with the value a single stack
+# on a machine uses as its default. `task demo-up` exports the
+# set of values the clusters it starts alongside actually run on,
+# so several copies of the whole stack can run at once, and a
+# bare `docker compose up` still brings this one up.
+name: ${DEMO_PROJECT_NAME:-temporal-ha-demo}
 
 # The network `task up` creates for the kind nodes. Each
 # component dials its own cluster at the address pinned on it,
 # which is not routable from the host.
 networks:
   default:
-    name: temporal-xdc
+    name: ${XDC_NETWORK:-temporal-xdc}
     external: true
 
 # One image per role, built once and run twice: the two
 # instances of each role run the same binary and differ only in
 # the cluster they are pointed at.
+#
+# The image tags carry the project name, since an image tag is
+# host-global: two stacks sharing one tag would each rebuild it
+# from their own source and hand the other whatever was built
+# last.
 x-frontend: &frontend
   build:
     context: .
     target: frontend
-  image: temporal-ha-demo-frontend
+  image: ${DEMO_PROJECT_NAME:-temporal-ha-demo}-frontend
   restart: on-failure
   expose:
     - "8080"
@@ -46,7 +58,7 @@ x-worker: &worker
   build:
     context: .
     target: worker
-  image: temporal-ha-demo-worker
+  image: ${DEMO_PROJECT_NAME:-temporal-ha-demo}-worker
   restart: on-failure
 
 services:
@@ -55,7 +67,7 @@ services:
     ports:
       # The single entry point of the stack, on the loopback
       # interface: nothing in it is authenticated.
-      - "127.0.0.1:8090:8080"
+      - "127.0.0.1:${DEMO_HOST_PORT:-8080}:8080"
     volumes:
       - ./traefik/traefik.yaml:/etc/traefik/traefik.yaml:ro
       - ./traefik/dynamic.yaml:/etc/traefik/dynamic/dynamic.yaml:ro
@@ -68,7 +80,7 @@ services:
     environment:
       INSTANCE_NAME: frontend-a
       CLUSTER_NAME: cluster-a
-      TEMPORAL_ADDRESS: "10.99.0.101:30723"
+      TEMPORAL_ADDRESS: "${CLUSTER_A_XDC_IP:-10.99.0.101}:30723"
       TEMPORAL_NAMESPACE: demo
       TASK_QUEUE: demo
       # The peer is read over HTTP, application to application:
@@ -82,7 +94,7 @@ services:
     environment:
       INSTANCE_NAME: frontend-b
       CLUSTER_NAME: cluster-b
-      TEMPORAL_ADDRESS: "10.99.0.111:30723"
+      TEMPORAL_ADDRESS: "${CLUSTER_B_XDC_IP:-10.99.0.111}:30723"
       TEMPORAL_NAMESPACE: demo
       TASK_QUEUE: demo
       PEER_URL: http://frontend-a:8080
@@ -97,7 +109,7 @@ services:
     environment:
       INSTANCE_NAME: worker-a
       CLUSTER_NAME: cluster-a
-      TEMPORAL_ADDRESS: "10.99.0.101:30723"
+      TEMPORAL_ADDRESS: "${CLUSTER_A_XDC_IP:-10.99.0.101}:30723"
       TEMPORAL_NAMESPACE: demo
       TASK_QUEUE: demo
 
@@ -106,6 +118,6 @@ services:
     environment:
       INSTANCE_NAME: worker-b
       CLUSTER_NAME: cluster-b
-      TEMPORAL_ADDRESS: "10.99.0.111:30723"
+      TEMPORAL_ADDRESS: "${CLUSTER_B_XDC_IP:-10.99.0.111}:30723"
       TEMPORAL_NAMESPACE: demo
       TASK_QUEUE: demo

@@ -19,13 +19,20 @@ sources exist:
   fresh clone deploys with no credentials and none belongs
   in the cluster configuration.
 - **A local `registry:3`** on the shared XDC container
-  network at a pinned address, tag `dev`, reached through
-  the `cluster-{a,b}-dev` bootstrap overlays. Those
-  overlays patch the `OCIRepository` with `insecure: true`,
-  because the registry speaks plain HTTP. The registry
-  image follows the major rather than an exact version: it
-  is a throwaway holding nothing that outlives the dev
-  loop, so no reproducibility claim rests on that pin.
+  network at a pinned address, tag `dev`, reached through the
+  `ocirepository-dev.yaml` patch. That patch sets
+  `insecure: true`, because the registry speaks plain HTTP,
+  and carries the registry's address, which is a property of
+  a given copy of the stack: `task <cluster>:flux-overlay-dev`
+  renders the patch with the address `registry-up` started the
+  registry on and applies the result from `.task/render/`, on
+  top of the cluster's committed bootstrap overlay. The
+  committed `cluster-{a,b}-dev` overlays wire the same patch
+  in as a Kustomize Component, which is the path a hand-run
+  `kubectl apply -k` takes. The registry image follows the
+  major rather than an exact version: it is a throwaway
+  holding nothing that outlives the dev loop, so no
+  reproducibility claim rests on that pin.
 
 A mutable tag is sufficient in both cases: Flux re-resolves
 the tag and compares the **digest**, so republishing `dev`
@@ -37,9 +44,12 @@ reachable from inside the cluster — `localhost` resolves to
 the pod. Putting the registry on the same network as the
 nodes, at a pinned address, is what makes one registry
 serve both clusters. The consequence is two addresses for
-one registry: the host pushes to `127.0.0.1:5001`, the
-clusters pull from `10.99.0.5:5000`. An OCI manifest does not
-embed the registry host and the repository path is the
+one registry: a single stack on a machine pushes from the host
+to `127.0.0.1:5001` and pulls from `10.99.0.5:5000` inside the
+clusters, and both of those follow the workspace — see
+[Per-workspace isolation of everything the host
+sees](project_per_workspace_isolation.md). An OCI manifest does
+not embed the registry host and the repository path is the
 same, so this is sound.
 
 **How to apply:** `task up` tracks the public artifact;

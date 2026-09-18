@@ -1,0 +1,28 @@
+# Kind topology, shared by both Temporal clusters.
+#
+# Kind has no include mechanism and no variables of its own, so
+# this file is a template: the two host ports are placeholders
+# and `task <cluster>:kind-create` fills them in from the root
+# Taskfile, writing the result under .task/. Host ports are the
+# only values the two topologies differ on, and they have to
+# differ, since both clusters run side by side on one machine —
+# while the container-side ports are NodePorts inside a cluster
+# of its own and are identical on the two sides.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+# A single node. With no worker declared, kind removes the
+# control-plane NoSchedule taint, so the whole stack runs
+# here — and the whole stack requests well under a core.
+# One node per cluster also means exactly one container to
+# join the shared replication network.
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      # Temporal Web UI.
+      - containerPort: 30080
+        hostPort: ${WEB_UI_HOST_PORT}
+        protocol: TCP
+      # Temporal gRPC frontend for workers and the CLI.
+      - containerPort: 30723
+        hostPort: ${GRPC_HOST_PORT}
+        protocol: TCP

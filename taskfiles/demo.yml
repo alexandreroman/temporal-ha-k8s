@@ -7,8 +7,9 @@ version: "3"
 # `includes:` block owns the full list of vars it supplies:
 # PROVIDER and XDC_NETWORK, so the stack runs on the same
 # container runtime as the clusters and joins the network they
-# are on, plus the NAMESPACE and the two cluster addresses
-# `demo-reset` acts on.
+# are on, the project name, the published port and the two node
+# addresses app/compose.yaml interpolates, plus the NAMESPACE and
+# the two cluster addresses `demo-reset` acts on.
 #
 # The stack holds addresses on that shared network, and a
 # network with containers attached cannot be removed, so
@@ -17,11 +18,24 @@ version: "3"
 # What each service is, and how Traefik picks the frontend it
 # serves, is in app/compose.yaml and app/traefik/.
 
+# What app/compose.yaml interpolates. Compose reads them from
+# the environment, so they are exported here rather than passed
+# on each command line, and every invocation below — `up`,
+# `down`, `logs` — addresses the same project whichever task
+# runs it. The file declares the same values as defaults, so it
+# also stands on its own under a bare `docker compose up`.
+env:
+  DEMO_PROJECT_NAME: "{{.DEMO_PROJECT_NAME}}"
+  DEMO_HOST_PORT: "{{.DEMO_HOST_PORT}}"
+  XDC_NETWORK: "{{.XDC_NETWORK}}"
+  CLUSTER_A_XDC_IP: "{{.CLUSTER_A_XDC_IP}}"
+  CLUSTER_B_XDC_IP: "{{.CLUSTER_B_XDC_IP}}"
+
 vars:
   COMPOSE: "{{.PROVIDER}} compose --file {{.ROOT_DIR}}/app/compose.yaml"
   # The port app/compose.yaml publishes for Traefik, which is
   # the only one the stack exposes to the host.
-  DEMO_URL: http://127.0.0.1:8090
+  DEMO_URL: http://127.0.0.1:{{.DEMO_HOST_PORT}}
 
 tasks:
   demo-up:
@@ -50,6 +64,13 @@ tasks:
       # was started does not leave a container holding an
       # address on the shared network.
       - "{{.COMPOSE}} down --remove-orphans"
+      # The demo URL is one of the endpoints the Casper info
+      # panel carries, and the panel holds one document for the
+      # whole stack, so stopping the app empties it; `task info`
+      # publishes it again. `info-clear` is defined in the root
+      # Taskfile and named unqualified here because this file is
+      # flattened into it.
+      - task: info-clear
 
   demo-down-best-effort:
     # A step of `task down`, so that tearing the clusters down

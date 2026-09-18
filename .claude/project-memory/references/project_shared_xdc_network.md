@@ -11,9 +11,11 @@ type: project
 Each kind cluster is a **single node**. With no worker
 declared, kind removes the control-plane `NoSchedule` taint,
 so the whole stack schedules there. Both clusters share a
-dedicated container network (`temporal-xdc`, subnet
-`10.99.0.0/24`), and each node is given an explicitly chosen
-address by `task <cluster>:net-attach`.
+dedicated container network — `temporal-xdc` on subnet
+`10.99.0.0/24` for a single stack on a machine — and each node
+is given an explicitly chosen address by
+`task <cluster>:net-attach`: host part `.101` for cluster-a and
+`.111` for cluster-b, whatever the subnet.
 
 **Why the pinned address:** each Temporal cluster must be
 configured with a *stable* address for its peer, and kind
@@ -41,10 +43,15 @@ Kubernetes knows about. kube-proxy matches NodePorts on any
 local address, so it picks the interface up without a
 restart.
 
-**How to apply:** `CLUSTER_A_XDC_IP` / `CLUSTER_B_XDC_IP` in
-the root `Taskfile.yml` are the single source of truth — they
-are passed in as `XDC_IP` and used both to attach the node
-and to register the peer. Adding worker nodes would mean
-attaching every one of them, since a pod could then land on a
-node with no route to the peer, and would re-taint the
-control-plane.
+**How to apply:** `XDC_NETWORK`, `XDC_SUBNET`,
+`CLUSTER_A_XDC_IP` and `CLUSTER_B_XDC_IP` in the root
+`Taskfile.yml` are the single source of truth — the two
+addresses are passed in as `XDC_IP` and used both to attach the
+node and to register the peer. All four are per workspace, the
+subnet included, since a container runtime refuses a network
+overlapping an existing subnet; see [Per-workspace isolation of
+everything the host sees](project_per_workspace_isolation.md).
+
+Adding worker nodes would mean attaching every one of them,
+since a pod could then land on a node with no route to the
+peer, and would re-taint the control-plane.

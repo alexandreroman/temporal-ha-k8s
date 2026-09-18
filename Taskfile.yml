@@ -1,5 +1,21 @@
 version: "3"
 
+# Per-workspace values, written by the `worktree-init` task at
+# the bottom of this file. The file is absent from a plain
+# checkout, which is not an error: every var below then keeps the
+# fixed default written into it, and nothing has to create the
+# file.
+#
+# Task exposes dotenv entries as template variables, which is how
+# the defaults below read them. The keys carry a CASPER_ prefix
+# because a key named after the var it feeds is read back as that
+# var's own value while the var is being defined — the default
+# would then win whatever the file says. The prefix also keeps
+# these keys out of the way of Compose, which reads a .env of its
+# own next to app/compose.yaml.
+dotenv:
+  - .env
+
 vars:
   # Container network shared by both kind clusters, used only
   # for cluster-to-cluster XDC replication.
@@ -9,23 +25,29 @@ vars:
   # peer. Nodes are attached to this network after creation
   # with an explicitly chosen address, which keeps the peer
   # endpoints declarative instead of discovered at deploy time.
-  XDC_NETWORK: temporal-xdc
-  XDC_SUBNET: 10.99.0.0/24
+  #
+  # The subnet is per workspace, not just the network name: a
+  # container runtime refuses a second network whose subnet
+  # overlaps an existing one, so two stacks sharing 10.99.0.0/24
+  # could not both come up.
+  XDC_NETWORK: '{{.CASPER_XDC_NETWORK | default "temporal-xdc"}}'
+  XDC_SUBNET: '{{.CASPER_XDC_SUBNET | default "10.99.0.0/24"}}'
   # NodePort of the frontend service dedicated to replication
   # (the frontend Service in deploy/routing/). Identical on
   # both clusters: they are distinct nodes.
   XDC_NODE_PORT: "30733"
   # Address each cluster's single node takes on that network.
   # Passed down as XDC_IP and used both to attach the node and
-  # to register the peer, so the two cannot drift apart.
-  CLUSTER_A_XDC_IP: 10.99.0.101
-  CLUSTER_B_XDC_IP: 10.99.0.111
+  # to register the peer, so the two cannot drift apart. The host
+  # parts are the same in every subnet the stack runs in.
+  CLUSTER_A_XDC_IP: '{{.CASPER_CLUSTER_A_XDC_IP | default "10.99.0.101"}}'
+  CLUSTER_B_XDC_IP: '{{.CASPER_CLUSTER_B_XDC_IP | default "10.99.0.111"}}'
   # kind cluster names, which are also the prefix of each
   # node's container name. Defined here, and passed down, so
   # that `xdc-ready` can name a node container without
   # repeating what the includes below already say.
-  CLUSTER_A_KIND_NAME: temporal-a
-  CLUSTER_B_KIND_NAME: temporal-b
+  CLUSTER_A_KIND_NAME: '{{.CASPER_CLUSTER_A_KIND_NAME | default "temporal-a"}}'
+  CLUSTER_B_KIND_NAME: '{{.CASPER_CLUSTER_B_KIND_NAME | default "temporal-b"}}'
   # Temporal cluster names, as the XDC group knows them. Every
   # task naming a cluster — namespace creation, failover,
   # status — reads them from here, because the same two strings
@@ -35,6 +57,10 @@ vars:
   # that disagrees between the two sides is rejected as an
   # invalid cluster name, an error that reads like a
   # convergence problem and is not one.
+  #
+  # These two are the same in every copy of the stack: a cluster
+  # name is internal to an XDC group, addresses nothing on the
+  # host, and has to match what the peer was configured with.
   CLUSTER_A_NAME: cluster-a
   CLUSTER_B_NAME: cluster-b
 
@@ -45,25 +71,39 @@ vars:
   # pinned address, because Flux's source-controller pulls the
   # artifact from *inside* each cluster: a registry reachable
   # only on the host would be invisible to it.
-  XDC_REGISTRY_NAME: temporal-xdc-registry
-  # The address the clusters pull from, written out again as
-  # the OCIRepository URL in
-  # bootstrap/fluxcd/patches/ocirepository-dev.yaml together
-  # with the container-side port below: that URL and these two
-  # values have to agree.
-  XDC_REGISTRY_IP: 10.99.0.5
+  XDC_REGISTRY_NAME: '{{.CASPER_XDC_REGISTRY_NAME | default "temporal-xdc-registry"}}'
+  # The address the clusters pull from. The OCIRepository URL in
+  # bootstrap/fluxcd/patches/ocirepository-dev.yaml carries it
+  # too, and `flux-overlay-dev` in taskfiles/cluster.yml rewrites
+  # that URL from this value, so the two cannot disagree.
+  XDC_REGISTRY_IP: '{{.CASPER_XDC_REGISTRY_IP | default "10.99.0.5"}}'
   # Host side only: the registry serves 5000 inside its
   # container, and that is the port the clusters reach it on at
   # XDC_REGISTRY_IP. The published port stays outside the range
   # macOS services claim, since the AirPlay Receiver listens on
   # *:5000 and would answer in the registry's place.
-  XDC_REGISTRY_HOST_PORT: "5001"
+  XDC_REGISTRY_HOST_PORT: '{{.CASPER_XDC_REGISTRY_HOST_PORT | default "5001"}}'
 
-  # Host-side gRPC endpoints, published by the kind port
-  # mappings. cluster-a owns the standard 7233 so an
-  # unconfigured client talks to it by default.
-  CLUSTER_A_ADDRESS: 127.0.0.1:7233
-  CLUSTER_B_ADDRESS: 127.0.0.1:7234
+  # Host ports the kind port mappings publish, filled into
+  # bootstrap/kind/cluster.yaml when each cluster is created.
+  # cluster-a owns the standard 7233 so an unconfigured client
+  # talks to it by default.
+  CLUSTER_A_WEB_PORT: '{{.CASPER_CLUSTER_A_WEB_PORT | default "8090"}}'
+  CLUSTER_A_GRPC_PORT: '{{.CASPER_CLUSTER_A_GRPC_PORT | default "7233"}}'
+  CLUSTER_B_WEB_PORT: '{{.CASPER_CLUSTER_B_WEB_PORT | default "8091"}}'
+  CLUSTER_B_GRPC_PORT: '{{.CASPER_CLUSTER_B_GRPC_PORT | default "7234"}}'
+  # Host-side gRPC endpoints, on the loopback interface: every
+  # task that talks to a cluster from the host goes through one
+  # of these, so the port and the address cannot drift apart.
+  CLUSTER_A_ADDRESS: 127.0.0.1:{{.CLUSTER_A_GRPC_PORT}}
+  CLUSTER_B_ADDRESS: 127.0.0.1:{{.CLUSTER_B_GRPC_PORT}}
+
+  # The demo application: the single port its Traefik publishes,
+  # and the Compose project name that scopes its containers and
+  # images. app/compose.yaml declares the same two defaults, so
+  # the stack also starts with a bare `docker compose up`.
+  DEMO_HOST_PORT: '{{.CASPER_DEMO_HOST_PORT | default "8080"}}'
+  DEMO_PROJECT_NAME: '{{.CASPER_DEMO_PROJECT_NAME | default "temporal-ha-demo"}}'
 
   # The replicated namespace used to demonstrate failover.
   NAMESPACE: demo
@@ -104,22 +144,26 @@ includes:
     vars:
       CLUSTER: "{{.CLUSTER_A_NAME}}"
       KIND_CLUSTER: "{{.CLUSTER_A_KIND_NAME}}"
-      KIND_CONFIG: cluster-a.yaml
+      WEB_UI_HOST_PORT: "{{.CLUSTER_A_WEB_PORT}}"
+      GRPC_HOST_PORT: "{{.CLUSTER_A_GRPC_PORT}}"
       XDC_IP: "{{.CLUSTER_A_XDC_IP}}"
       PROVIDER: "{{.PROVIDER}}"
       XDC_NETWORK: "{{.XDC_NETWORK}}"
       XDC_SUBNET: "{{.XDC_SUBNET}}"
+      XDC_REGISTRY_IP: "{{.XDC_REGISTRY_IP}}"
       DEV: "{{.DEV}}"
   b:
     taskfile: ./taskfiles/cluster.yml
     vars:
       CLUSTER: "{{.CLUSTER_B_NAME}}"
       KIND_CLUSTER: "{{.CLUSTER_B_KIND_NAME}}"
-      KIND_CONFIG: cluster-b.yaml
+      WEB_UI_HOST_PORT: "{{.CLUSTER_B_WEB_PORT}}"
+      GRPC_HOST_PORT: "{{.CLUSTER_B_GRPC_PORT}}"
       XDC_IP: "{{.CLUSTER_B_XDC_IP}}"
       PROVIDER: "{{.PROVIDER}}"
       XDC_NETWORK: "{{.XDC_NETWORK}}"
       XDC_SUBNET: "{{.XDC_SUBNET}}"
+      XDC_REGISTRY_IP: "{{.XDC_REGISTRY_IP}}"
       DEV: "{{.DEV}}"
   # The demo application, run outside the clusters with
   # Compose. Flattened into this namespace so its tasks read as
@@ -131,6 +175,13 @@ includes:
     vars:
       PROVIDER: "{{.PROVIDER}}"
       XDC_NETWORK: "{{.XDC_NETWORK}}"
+      # What the stack publishes and what its containers dial:
+      # app/compose.yaml reads all four from the environment
+      # taskfiles/demo.yml exports.
+      DEMO_PROJECT_NAME: "{{.DEMO_PROJECT_NAME}}"
+      DEMO_HOST_PORT: "{{.DEMO_HOST_PORT}}"
+      CLUSTER_A_XDC_IP: "{{.CLUSTER_A_XDC_IP}}"
+      CLUSTER_B_XDC_IP: "{{.CLUSTER_B_XDC_IP}}"
       # The namespace the app observes, and the two host-side
       # endpoints its own containers reach over the shared
       # network: `demo-reset` acts on the execution rather than
@@ -315,10 +366,16 @@ tasks:
   down:
     desc: Stop the demo app and delete both clusters, the local registry and the shared network
     cmds:
-      # Best-effort, and first: the app holds addresses on the
-      # shared network removed at the end of this task, while
-      # Compose is a dependency of the demo alone — a machine
-      # without it still has clusters to tear down.
+      # Before anything is destroyed: from here on the endpoints
+      # the panel names are on their way out, and a teardown
+      # that stops halfway leaves none of them worth pointing a
+      # reader at either.
+      - task: info-clear
+      # Best-effort, and first of the teardown proper: the app
+      # holds addresses on the shared network removed at the end
+      # of this task, while Compose is a dependency of the demo
+      # alone — a machine without it still has clusters to tear
+      # down.
       - task: demo-down-best-effort
       - task: clusters-delete
       # Before net-delete: the registry holds an address on the
@@ -677,13 +734,93 @@ tasks:
           fi
         done
         cat <<EOF
-        {{.CLUSTER_A_NAME}}  UI   http://127.0.0.1:8080
+        {{.CLUSTER_A_NAME}}  UI   http://127.0.0.1:{{.CLUSTER_A_WEB_PORT}}
                    gRPC {{.CLUSTER_A_ADDRESS}}
-        {{.CLUSTER_B_NAME}}  UI   http://127.0.0.1:8081
+        {{.CLUSTER_B_NAME}}  UI   http://127.0.0.1:{{.CLUSTER_B_WEB_PORT}}
                    gRPC {{.CLUSTER_B_ADDRESS}}
         namespace  {{.NAMESPACE}} (global)
         active     $active
         EOF
+      - task: info-publish
+
+  info-publish:
+    # The same endpoints, sent to the Casper workspace info
+    # panel, which outlives the scrollback this output scrolls
+    # away in: the ports are per workspace, so nothing else on
+    # screen an hour later says which ones this one drew.
+    #
+    # Wired into `info` rather than into the setup hook in
+    # .casper.json, for two reasons: the hook runs once, at
+    # creation, when nothing is listening yet, while `info` is
+    # the last step of `task up` and is re-runnable on its own —
+    # which is what republishes the panel, since it lives in the
+    # running app's memory and comes back empty after a restart.
+    #
+    # The addresses come from the vars at the top of this file,
+    # the same ones the output above reads and the same ones the
+    # clusters were created with. Deriving them from CASPER_PORT
+    # a second time here is what would eventually advertise a
+    # port nothing listens on.
+    internal: true
+    silent: true
+    cmds:
+      - |
+        # A plain checkout has no panel to write to, and that is
+        # not a failure: the stack runs exactly the same.
+        [ -n "$CASPER_WORKSPACE_ID" ] && command -v casper >/dev/null 2>&1 || exit 0
+        # Under the system temp dir, so the document can never be
+        # staged in the repository. mktemp only substitutes
+        # trailing Xs, hence renaming for the .md suffix.
+        info_file="$(mktemp /tmp/temporal-ha-info.XXXXXX)"
+        mv "$info_file" "$info_file.md"
+        info_file="$info_file.md"
+        # Task renders the template before the shell sees the
+        # script, so a *quoted* heredoc still carries the ports
+        # while leaving the document's own backticks alone.
+        cat > "$info_file" <<'EOF'
+        # Temporal HA — workspace endpoints
+
+        Republished by `task info`, cleared by `task down`.
+
+        | Endpoint | Address |
+        | --- | --- |
+        | Demo app | <http://127.0.0.1:{{.DEMO_HOST_PORT}}> |
+        | {{.CLUSTER_A_NAME}} Web UI | <http://127.0.0.1:{{.CLUSTER_A_WEB_PORT}}> |
+        | {{.CLUSTER_A_NAME}} gRPC | `{{.CLUSTER_A_ADDRESS}}` |
+        | {{.CLUSTER_B_NAME}} Web UI | <http://127.0.0.1:{{.CLUSTER_B_WEB_PORT}}> |
+        | {{.CLUSTER_B_NAME}} gRPC | `{{.CLUSTER_B_ADDRESS}}` |
+        EOF
+        # The dev registry is listed only while it is up, which
+        # is asked of the runtime rather than of DEV: `task info`
+        # run on its own carries no flag, and the container also
+        # outlives the `up-dev` that started it. Same filters as
+        # `registry-up`, for the same reason.
+        if {{.PROVIDER}} ps \
+          --filter 'name=^{{.XDC_REGISTRY_NAME}}$' \
+          --filter status=running \
+          --quiet 2>/dev/null | grep -q .; then
+          printf '| Dev registry | `127.0.0.1:%s` |\n' '{{.XDC_REGISTRY_HOST_PORT}}' >> "$info_file"
+        fi
+        # The panel is a convenience, so it never decides the
+        # outcome of `task up`: a `set` that fails leaves the
+        # stack up and the endpoints in the output above.
+        casper info set --file "$info_file" >/dev/null 2>&1 || true
+        rm -f "$info_file"
+
+  info-clear:
+    # A panel naming endpoints that stopped answering is worse
+    # than an empty one — it hides its own button when empty, so
+    # clearing costs the reader nothing.
+    #
+    # Called from `down` and from `demo-down`. Nothing partial
+    # has to be restored either way: `info-publish` sends the
+    # whole document, and a `set` replaces the panel wholesale.
+    internal: true
+    silent: true
+    cmds:
+      - >-
+        [ -n "$CASPER_WORKSPACE_ID" ] && command -v casper >/dev/null 2>&1
+        && casper info clear >/dev/null 2>&1 || true
 
   net-delete:
     desc: Remove the shared XDC network
@@ -694,6 +831,70 @@ tasks:
       - "! {{.PROVIDER}} network inspect {{.XDC_NETWORK}} >/dev/null 2>&1"
     cmds:
       - "{{.PROVIDER}} network rm {{.XDC_NETWORK}}"
+
+  worktree-init:
+    desc: Write the per-workspace values this workspace runs the stack with
+    silent: true
+    cmds:
+      # The setup hook in .casper.json, run once when Casper
+      # creates a workspace. Every value the host sees — a
+      # published port, a container or network name, a subnet —
+      # is derived here and read back from .env by the vars at
+      # the top of this file, so the offsets inside Casper's
+      # reserved band of CASPER_PORT..CASPER_PORT+10 exist in
+      # exactly one place.
+      #
+      # Casper sets CASPER_PORT in a workspace it created and
+      # nothing sets it elsewhere, so a plain checkout writes no
+      # file and runs on the fixed defaults.
+      #
+      # The file is written whole, with a header saying where it
+      # comes from: it is derived state, and reconciling it with
+      # keys someone else put there would make a generated file
+      # something to reason about.
+      #
+      # It is also why `copyFiles` in .casper.json is empty,
+      # where JSON leaves no room to say so: Casper seeds a new
+      # workspace with the root .env by default, which would
+      # hand it the ports and names of the workspace it was
+      # created from — the collision this task exists to avoid.
+      - |
+        [ -n "$CASPER_PORT" ] || exit 0
+        # A /24 of its own per workspace, because a container
+        # runtime rejects a network whose subnet overlaps an
+        # existing one. CASPER_PORT is unique per workspace, so
+        # its two low bytes address a subnet that is unique too,
+        # and the node and registry host parts stay what they are
+        # in the default subnet.
+        subnet="10.$((CASPER_PORT / 256 % 256)).$((CASPER_PORT % 256))"
+        cat > {{.ROOT_DIR}}/.env <<EOF
+        # Generated file: the values this workspace runs the
+        # stack on, derived from CASPER_PORT by the
+        # worktree-init task in Taskfile.yml, which Casper runs
+        # once when it creates a workspace.
+        #
+        # Untracked, and rewritten whole by task worktree-init.
+        # Deleting it fails nothing: a missing dotenv file is not
+        # an error for Task, so the stack silently falls back to
+        # the fixed, host-global ports and names in Taskfile.yml,
+        # which every other workspace takes too.
+        CASPER_CLUSTER_A_KIND_NAME=temporal-a-$CASPER_PORT
+        CASPER_CLUSTER_B_KIND_NAME=temporal-b-$CASPER_PORT
+        CASPER_XDC_NETWORK=temporal-xdc-$CASPER_PORT
+        CASPER_XDC_SUBNET=$subnet.0/24
+        CASPER_CLUSTER_A_XDC_IP=$subnet.101
+        CASPER_CLUSTER_B_XDC_IP=$subnet.111
+        CASPER_XDC_REGISTRY_NAME=temporal-xdc-registry-$CASPER_PORT
+        CASPER_XDC_REGISTRY_IP=$subnet.5
+        CASPER_DEMO_PROJECT_NAME=temporal-ha-demo-$CASPER_PORT
+        CASPER_DEMO_HOST_PORT=$CASPER_PORT
+        CASPER_CLUSTER_A_WEB_PORT=$((CASPER_PORT + 1))
+        CASPER_CLUSTER_A_GRPC_PORT=$((CASPER_PORT + 2))
+        CASPER_CLUSTER_B_WEB_PORT=$((CASPER_PORT + 3))
+        CASPER_CLUSTER_B_GRPC_PORT=$((CASPER_PORT + 4))
+        CASPER_XDC_REGISTRY_HOST_PORT=$((CASPER_PORT + 5))
+        EOF
+        echo "[worktree-init] wrote .env: host ports from $CASPER_PORT, subnet $subnet.0/24"
 
   lint:
     desc: Lint every YAML file in the repository

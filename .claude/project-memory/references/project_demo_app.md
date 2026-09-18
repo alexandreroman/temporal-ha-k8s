@@ -10,19 +10,32 @@ type: project
 
 `app/` holds a Go application that shows a namespace
 failover as it happens. Five containers in
-`app/compose.yaml`, attached to the `temporal-xdc` network
-as `external: true`:
+`app/compose.yaml`, attached to the shared XDC network as
+`external: true`:
 
-| Service      | Role                              | Temporal address    |
-| ------------ | --------------------------------- | ------------------- |
-| `traefik`    | routes HTTP, published on 8090    | —                   |
-| `frontend-a` | UI + API, reads cluster-a         | `10.99.0.101:30723` |
-| `frontend-b` | UI + API, reads cluster-b         | `10.99.0.111:30723` |
-| `worker-a`   | worker on cluster-a               | `10.99.0.101:30723` |
-| `worker-b`   | worker on cluster-b               | `10.99.0.111:30723` |
+| Service      | Role                            | Temporal address    |
+| ------------ | ------------------------------- | ------------------- |
+| `traefik`    | routes HTTP, published on 8080  | —                   |
+| `frontend-a` | UI + API, reads cluster-a       | `10.99.0.101:30723` |
+| `frontend-b` | UI + API, reads cluster-b       | `10.99.0.111:30723` |
+| `worker-a`   | worker on cluster-a             | `10.99.0.101:30723` |
+| `worker-b`   | worker on cluster-b             | `10.99.0.111:30723` |
 
 `30723` is the NodePort of the client path; `30733` carries
 replication and no client traffic.
+
+Everything above that the host holds — the Compose project
+name, the published port, the network and the two node
+addresses — is interpolated in `app/compose.yaml`, with the
+values a single stack on a machine uses as the defaults, and
+is exported by `taskfiles/demo.yml` from the set the clusters
+alongside it run on. The two image tags carry the project
+name, because an image tag is host-global: two stacks sharing
+one tag would each rebuild it from their own source and hand
+the other whatever was built last. The defaults in the file
+are what makes a bare `docker compose up` bring this stack up
+on its own. See [Per-workspace isolation of everything the
+host sees](project_per_workspace_isolation.md).
 
 Each process holds exactly one Temporal connection, to its
 own cluster. Workers expose nothing and receive nothing from
@@ -73,7 +86,7 @@ no side channel to the workers is what keeps that true.
 
 **How to apply:** `task demo-up` and `task demo-down`.
 `task down` stops the stack itself, before removing the
-`temporal-xdc` network — a network cannot be removed while
+shared XDC network — a network cannot be removed while
 Compose containers are attached to it. Adding a reading means
 adding a Temporal API call, never a channel between
 components.

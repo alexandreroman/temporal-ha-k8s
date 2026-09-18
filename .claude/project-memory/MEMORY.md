@@ -27,6 +27,7 @@
 - [CRD installation policy](references/feedback_crd_installation.md) — nothing vendored; charts ship their own, Gateway API as a pinned remote base
 - [Cluster existence is probed through the container runtime](references/feedback_kind_podman_provider.md) — `kind get clusters` fails on Podman 6
 - [Host ports avoid 5000 on macOS](references/feedback_macos_port_5000.md) — the AirPlay Receiver owns `*:5000`; address host ports as `127.0.0.1`
+- [Task ignores a dotenv key named after the var it feeds](references/feedback_task_dotenv_self_reference.md) — the default silently wins
 
 ## Project context
 
@@ -34,6 +35,7 @@
 - [Database in-cluster per cluster](references/project_database_in_cluster.md) — CNPG in each cluster, chosen over an external Compose PostgreSQL
 - [Single node per cluster with a pinned XDC address](references/project_shared_xdc_network.md) — one kind node each, pinned on a shared network
 - [Both clusters are created and deleted in parallel](references/project_parallel_cluster_creation.md) — concurrent `create` and `delete` chains
+- [Per-workspace isolation of everything the host sees](references/project_per_workspace_isolation.md) — all derived from `CASPER_PORT`
 - [Shared vs per-cluster configuration split](references/project_config_split.md) — what must be identical across an XDC group
 - [Temporal XDC bootstrap constraints](references/project_xdc_bootstrap.md) — the startup and convergence rules that shape the peering procedure
 - [Global namespace deletion is per-cluster](references/project_global_namespace_deletion.md) — deletion does not replicate; clean both sides

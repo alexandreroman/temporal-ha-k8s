@@ -1,13 +1,12 @@
 # Exposes the Temporal Web UI through Traefik.
 #
 # No hostnames: this route, like the gRPC one, deliberately
-# matches any authority. Each cluster answers on its own host
-# ports (8080/7233 for cluster-a, 8081/7234 for cluster-b), so
-# the address already says which side is being reached. Asking
-# for a hostname on top of that would add a way for the route
-# to stop matching without adding any information — and leaving
-# it out is what keeps these manifests identical on both
-# clusters.
+# matches any authority. Each cluster answers on a host port
+# pair of its own, so the address already says which side is
+# being reached. Asking for a hostname on top of that would add
+# a way for the route to stop matching without adding any
+# information — and leaving it out is what keeps these
+# manifests identical on both clusters.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
