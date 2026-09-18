@@ -39,7 +39,7 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           # Read from the module rather than pinned again here,
           # so a bump to go.mod cannot leave CI on another
