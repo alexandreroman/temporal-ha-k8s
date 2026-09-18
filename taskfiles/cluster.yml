@@ -17,7 +17,7 @@ version: "3"
 # on its HelmRelease under deploy/.
 
 vars:
-  FLUX_VERSION: "2.9.4"
+  FLUX_VERSION: "2.9.5"
 
   # Which bootstrap overlay this cluster gets. The -dev
   # variants differ only in where the artifact is pulled

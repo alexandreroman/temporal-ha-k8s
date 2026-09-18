@@ -13,7 +13,7 @@ spec:
   chart:
     spec:
       chart: traefik
-      version: "41.2.0"
+      version: "41.6.0"
       sourceRef:
         kind: HelmRepository
         name: traefik
@@ -25,7 +25,7 @@ spec:
   #  - it bundles the traefik.io CRDs (IngressRoute, Middleware and
   #    friends), which this project never uses: it routes exclusively
   #    through the Gateway API;
-  #  - it also bundles Gateway API CRDs older than the v1.6.1 the crds
+  #  - it also bundles Gateway API CRDs older than the v1.6.2 the crds
   #    layer installs. The safe-upgrades ValidatingAdmissionPolicy shipped
   #    in that release rejects a downgrade of its own CRDs, which fails the
   #    install outright rather than silently regressing the API version.

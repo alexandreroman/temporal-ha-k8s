@@ -39,7 +39,7 @@ jobs:
       # The only step in this project that needs the flux CLI:
       # building an OCI artifact is a build operation. Nothing
       # on the cluster side of `task up` uses it.
-      - uses: fluxcd/flux2/action@v2.9.4
+      - uses: fluxcd/flux2/action@v2.9.5
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io

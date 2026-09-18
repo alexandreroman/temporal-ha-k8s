@@ -7,7 +7,7 @@
 #
 # Build context is app/.
 
-ARG GO_VERSION=1.26.6
+ARG GO_VERSION=1.27.1
 ARG TAILWIND_VERSION=4.3.3
 
 # --- stylesheet ---------------------------------------------
@@ -68,13 +68,13 @@ RUN --mount=type=cache,id=gomod,target=/go/pkg/mod \
 #
 # No init process: the Go runtime installs its own SIGTERM
 # handler, so a Go binary as PID 1 stops on `compose down`.
-FROM gcr.io/distroless/static-debian12:nonroot AS worker
+FROM gcr.io/distroless/static-debian13:nonroot AS worker
 COPY --from=build /out/worker /usr/local/bin/worker
 USER nonroot:nonroot
 ENTRYPOINT ["/usr/local/bin/worker"]
 
 # Last, so a build that names no target yields the UI.
-FROM gcr.io/distroless/static-debian12:nonroot AS frontend
+FROM gcr.io/distroless/static-debian13:nonroot AS frontend
 COPY --from=build /out/frontend /usr/local/bin/frontend
 EXPOSE 8080
 USER nonroot:nonroot

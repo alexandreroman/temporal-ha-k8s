@@ -51,7 +51,7 @@ x-worker: &worker
 
 services:
   traefik:
-    image: traefik:v3.7.10
+    image: traefik:v3.7.13
     ports:
       # The single entry point of the stack, on the loopback
       # interface: nothing in it is authenticated.
