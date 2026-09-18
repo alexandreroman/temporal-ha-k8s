@@ -90,6 +90,13 @@ tasks:
     # root one so that deploying a single cluster on its own
     # still works. Teardown is in the root Taskfile, since the
     # network must outlive either cluster.
+    #
+    # Safe to call from two chains at once — `clusters-create`
+    # runs both clusters' `create` concurrently, and each of them
+    # starts here. The `status:` guard and the create below are
+    # two separate steps, so both callers can find the network
+    # missing and both go on to create it; the create tolerates
+    # losing that race.
     preconditions:
       # A network of the right name but another subnet is taken as-is by
       # `network connect`, which then rejects the pinned address two steps
@@ -108,10 +115,17 @@ tasks:
       - task: workspace-env-check
       # The explicit subnet is what makes a chosen node address
       # possible; see the root Taskfile for why that matters.
+      #
+      # A network that exists is the end state this task is asked
+      # for, so a create refused because someone else got there
+      # first is success. Falling back to an existence check
+      # rather than to `|| true`: a create that failed for any
+      # other reason leaves nothing behind and still fails here.
       - >-
         {{.PROVIDER}} network create
         --subnet {{.XDC_SUBNET}}
         {{.XDC_NETWORK}}
+        || {{.PROVIDER}} network inspect {{.XDC_NETWORK}} >/dev/null 2>&1
 
   kind-create:
     desc: Create the kind cluster

@@ -208,11 +208,13 @@ tasks:
     cmds:
       - task: workspace-env-check
       # Borrowing cluster-a's idempotent net-ensure to create
-      # the shared network first: each cluster's `create` chain
-      # calls it, and the two chains below run at the same
-      # time, so two `network create` calls would race each
-      # other. With the network already there, both concurrent
-      # copies hit their `status:` guard and no-op.
+      # the shared network once, up front: the two `create`
+      # chains below both call it, at the same time. Each of
+      # them copes with that on its own, so this call is about
+      # the common path being quiet — with the network already
+      # there, both copies hit their `status:` guard and no-op,
+      # instead of one of them creating it while the other is
+      # refused and falls back.
       - task: a:net-ensure
       - task: clusters-create
       - task: xdc-ready
@@ -407,6 +409,10 @@ tasks:
     # anything from the other. The wall-clock cost of `task up`
     # is dominated by the two Flux reconciliations, which
     # overlap here.
+    #
+    # The one thing both chains touch is the shared container
+    # network, and the `net-ensure` each of them starts with is
+    # safe to run concurrently, so this task stands on its own.
     deps:
       - a:create
       - b:create

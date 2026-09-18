@@ -2,8 +2,8 @@
 name: Both clusters are created and deleted in parallel
 description: >-
   `task up` and `task down` act on the two clusters
-  concurrently through Task's deps, only creation needing
-  the shared network first
+  concurrently through Task's deps, the shared network's
+  creation being safe to call from both chains
 type: project
 ---
 
@@ -23,13 +23,21 @@ cross-cluster operations, and they all come later. The
 wall-clock cost of `task up` is dominated by the two Flux
 reconciliations, which overlap this way.
 
-The one shared resource is the container network. `task up`
-therefore calls `a:net-ensure` on its own before
-`clusters-create`, the same way `up-dev` does before starting
-the registry: with the network already there, the
-`net-ensure` call inside each concurrent `create` chain hits
-its idempotent `status:` guard and no-ops. Two concurrent
-`network create` calls would otherwise race.
+The one shared resource is the container network, and
+`net-ensure`, the step of the `create` chain that provides
+it, is safe to call from both at once. Its `status:` guard
+and its `network create` are two steps, so both callers can
+find the network missing and both go on to create it; the
+create falls back to an existence check, a network that
+exists being the end state asked for. `clusters-create` is
+therefore sound on its own, as is any other parallel path.
+
+`task up` calls `a:net-ensure` before `clusters-create`
+anyway, the same way `up-dev` does before starting the
+registry. On that path it is about the output rather than
+correctness: the network being there already, both
+concurrent copies no-op on their `status:` guard and no
+refused create is reported.
 
 Deletion needs no such step up front: `kind delete cluster`
 removes only its own cluster's node containers, and the
