@@ -75,15 +75,15 @@ namespace, and start the demo application:
 task up
 ```
 
-The command creates each Kind cluster, installs Flux CD and
-points it at the published config artifact. Flux then
-reconciles four layers in order — the Gateway API CRDs,
-CloudNativePG and Traefik, Temporal and its database, then
-the routes. Once both sides are healthy, Task registers each
-cluster as the other's replication peer and creates the
-global `demo` namespace with `cluster-a` active. It finishes
-by building and starting the demo application, reachable at
-<http://127.0.0.1:8090>.
+The command creates both Kind clusters in parallel, installs
+Flux CD on each and points it at the published config
+artifact. Flux then reconciles four layers in order — the
+Gateway API CRDs, CloudNativePG and Traefik, Temporal and
+its database, then the routes. Once both sides are healthy,
+Task registers each cluster as the other's replication peer
+and creates the global `demo` namespace with `cluster-a`
+active. It finishes by building and starting the demo
+application, reachable at <http://127.0.0.1:8090>.
 
 Peering and namespace operations sit outside Flux on purpose:
 they act across both clusters, and a failover is a deliberate
