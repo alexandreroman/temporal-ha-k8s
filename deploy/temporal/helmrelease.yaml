@@ -210,6 +210,11 @@ spec:
     web:
       enabled: true
       replicaCount: 1
+      # The chart's default UI (2.54.1) renders blank in Chrome 158+; 2.56.4 fixes it.
+      # Stay on 2.56.x: UI 2.57+ needs a Temporal API that Server 1.32.x lacks.
+      image:
+        repository: temporalio/ui
+        tag: 2.56.4
       resources:
         requests:
           cpu: 25m
